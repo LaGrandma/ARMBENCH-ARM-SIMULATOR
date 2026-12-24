@@ -2,7 +2,7 @@ ARMBENCH
 
 A free, browser-based simulator of a 5-DOF robotic arm — for learning kinematics and control systems with nothing but a laptop.
 
-Live demo: https://lagrandma.github.io/arm-simulator/
+Live demo: https://lagrandma.github.io/ARMBENCH-ARM-SIMULATOR/
 
 Why
 
