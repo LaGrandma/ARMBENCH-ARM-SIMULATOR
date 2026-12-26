@@ -1109,7 +1109,7 @@
     }
 
     // ---- TIP TRAIL (shows the path the tip actually took) ----
-    const TRAIL = { on:true, N:600 };
+    const TRAIL = { on:true, N:300, life:8 };      // at most 300 points; each one is erased 8 s after it was drawn
     const trailPos=new Float32Array(TRAIL.N*3);
     const trailGeo=new THREE.BufferGeometry();
     trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
@@ -1118,13 +1118,24 @@
     trailLine.frustumCulled=false; scene.add(trailLine);
     let trailCount=0;
     const _trailP=new THREE.Vector3(), _lastTrail=new THREE.Vector3();
+    const trailTime=new Float64Array(TRAIL.N);     // when each point was drawn (s)
     function pushTrail(p){
-      if(trailCount<TRAIL.N){ trailPos.set([p.x,p.y,p.z], trailCount*3); trailCount++; }
-      else { trailPos.copyWithin(0, 3); trailPos.set([p.x,p.y,p.z], (TRAIL.N-1)*3); }
+      const now=performance.now()/1000;
+      if(trailCount<TRAIL.N){ trailPos.set([p.x,p.y,p.z], trailCount*3); trailTime[trailCount]=now; trailCount++; }
+      else { trailPos.copyWithin(0, 3); trailPos.set([p.x,p.y,p.z], (TRAIL.N-1)*3);
+             trailTime.copyWithin(0, 1); trailTime[TRAIL.N-1]=now; }
       trailGeo.setDrawRange(0, trailCount);
       trailGeo.attributes.position.needsUpdate=true;
     }
     function clearTrail(){ trailCount=0; trailGeo.setDrawRange(0, 0); }
+    // erase points older than TRAIL.life, oldest first
+    function expireTrail(){
+      const now=performance.now()/1000; let k=0;
+      while(k<trailCount && now-trailTime[k]>TRAIL.life) k++;
+      if(!k) return;
+      trailPos.copyWithin(0, k*3, trailCount*3); trailTime.copyWithin(0, k, trailCount); trailCount-=k;
+      trailGeo.setDrawRange(0, trailCount); trailGeo.attributes.position.needsUpdate=true;
+    }
 
     // ---- PLANNER VISUALS ----
     const treeGeo=new THREE.BufferGeometry();
@@ -1749,6 +1760,7 @@
 
       // tip trail
       trailLine.visible = TRAIL.on;
+      expireTrail();
       if (TRAIL.on){
         endEffector.getWorldPosition(_trailP);
         if (trailCount === 0 || _trailP.distanceTo(_lastTrail) > 0.0005){ pushTrail(_trailP); _lastTrail.copy(_trailP); }
