@@ -1,11 +1,169 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>ARMBENCH</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ARMBENCH · 5-DOF arm simulator</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
   <style>
-    body { margin: 0; overflow: hidden; background: #0D1017; }
-    canvas#scene3d { display: block; }
+    /* ---- DESIGN TOKENS: steel-blue ground, darker instrument panels, one signal colour ---- */
+    :root{
+      color-scheme:dark;
+      --ground:#26405E; --lift:#3C536E; --surface:#192C42; --raised:#293B4F; --inset:#152639; --ctl:#445B75;
+      --glass:rgba(31,53,78,.86); --line:rgba(200,224,255,.1); --line2:rgba(200,224,255,.18);
+      --ink:#EAF1F8; --ink2:#A9BACD; --ink3:#9AACC0;
+      --signal:#FFB020; --fault:#FF8A7D; --nominal:#4CC38A;
+      --mono:"Geist Mono",ui-monospace,Menlo,monospace;
+    }
+    *{box-sizing:border-box;min-width:0}
+    html,body{height:100%;margin:0}
+    body{background:var(--surface);color:var(--ink);font:13px/1.5 Geist,system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;overflow:hidden}
+    button{font:inherit;color:inherit}
+    .mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+    .lbl{font-family:var(--mono);font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink3)}
+    :focus-visible{outline:2px solid #9CC8FF;outline-offset:1px}
+
+    .app{display:grid;grid-template-rows:48px minmax(0,1fr);height:100%}
+    /* top bar */
+    .top{display:flex;align-items:center;gap:16px;padding:0 16px;background:var(--surface);border-bottom:1px solid var(--line);position:relative;z-index:5}
+    .brand{font-weight:600;letter-spacing:.02em;font-size:13px}
+    .top .lbl{white-space:nowrap}
+    .top .mid{flex:1;display:flex;justify-content:center}
+    .pills{display:flex;gap:6px;align-items:center}
+    .pill{font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;color:var(--ink2);border:1px solid var(--line);border-radius:999px;padding:3px 9px;white-space:nowrap}
+    .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:var(--nominal);margin-right:6px;vertical-align:1px}
+    .help{width:28px;height:28px;border-radius:50%;border:1px solid var(--line2);background:transparent;cursor:pointer;color:var(--ink2)}
+    .helpcard{position:absolute;right:12px;top:52px;width:300px;background:var(--raised);border:1px solid var(--line2);border-radius:12px;padding:14px 16px;box-shadow:0 12px 40px rgba(0,0,0,.35);font-size:12.5px;color:var(--ink2);display:none}
+    .helpcard.open{display:block}
+    .helpcard b{color:var(--ink);font-weight:500}
+    .helpcard p{margin:0 0 8px}
+
+    /* segmented control */
+    .seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);background:var(--inset);border:1px solid var(--line);border-radius:8px;padding:2px;gap:2px}
+    .seg button{border:0;background:transparent;color:var(--ink2);font-size:12px;font-weight:500;padding:5px 12px;border-radius:6px;cursor:pointer;min-height:28px;white-space:nowrap}
+    .seg button[aria-pressed=true]{background:var(--ctl);color:var(--ink)}
+    .seg.mono button{font-family:var(--mono);font-size:10.5px;letter-spacing:.05em;padding:5px 4px}
+    .seg.full{display:grid;width:100%}
+
+    main{display:grid;grid-template-columns:292px minmax(0,1fr) 320px;min-height:0}
+    aside{background:var(--surface);overflow-y:auto;min-height:0}
+    aside.left{border-right:1px solid var(--line);display:flex;flex-direction:column}
+    aside.right{border-left:1px solid var(--line)}
+    .sec{padding:14px 16px;border-bottom:1px solid var(--line)}
+    .sechead{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:10px}
+    .sechead h2{margin:0;font-size:13px;font-weight:500}
+
+    /* tour list */
+    .demos{list-style:none;margin:0;padding:6px 8px}
+    .demo{border-radius:10px;margin:2px 0}
+    .demo > button{display:grid;grid-template-columns:22px minmax(0,1fr);gap:10px;width:100%;text-align:left;background:transparent;border:0;padding:9px 8px;border-radius:10px;cursor:pointer}
+    .demo > button:hover{background:color-mix(in oklab,var(--surface),white 4%)}
+    .num{width:20px;height:20px;border-radius:50%;border:1px solid var(--line2);font-family:var(--mono);font-size:10px;display:grid;place-items:center;color:var(--ink3);margin-top:1px}
+    .demo.done .num{background:var(--ctl);border-color:transparent;color:var(--ink)}
+    .demo.on{background:var(--raised)}
+    .demo.on .num{background:var(--signal);border-color:transparent;color:#0F1C2B;font-weight:600}
+    .demo .t{font-weight:500;font-size:13px;display:block}
+    .demo .s{color:var(--ink3);font-size:12px;display:block}
+    .steps{display:none;padding:0 12px 12px 40px}
+    .demo.on .steps{display:block}
+    .bars{display:flex;gap:4px;margin:4px 0 8px}
+    .bars i{flex:1;height:3px;border-radius:2px;background:var(--ctl)}
+    .bars i.on{background:var(--signal)}
+    .bars i.done{background:var(--ink3)}
+
+    /* explore rows */
+    .rows{padding:4px 0}
+    .row{border-bottom:1px solid var(--line)}
+    .row > button{display:grid;grid-template-columns:24px minmax(0,1fr) auto 14px;align-items:center;gap:8px;width:100%;min-height:44px;padding:0 16px;background:transparent;border:0;cursor:pointer;text-align:left}
+    .row > button:hover{background:color-mix(in oklab,var(--surface),white 3%)}
+    .row .n{font-family:var(--mono);font-size:10.5px;color:var(--ink3)}
+    .row .sum{font-family:var(--mono);font-size:10.5px;letter-spacing:.04em;color:var(--ink3);white-space:nowrap}
+    .row .chev{color:var(--ink3);transition:transform .15s;font-size:11px}
+    .row.open .chev{transform:rotate(90deg)}
+    .body{display:none;padding:4px 16px 16px}
+    .row.open .body{display:block}
+    .ctl{margin:10px 0 2px}
+    .ctl label{display:flex;justify-content:space-between;font-size:12.5px;color:var(--ink2);margin-bottom:2px}
+    .ctl output{font-family:var(--mono);font-variant-numeric:tabular-nums;color:var(--ink);font-size:12px}
+    .note{color:var(--ink3);font-size:12px;margin:8px 0 0}
+    .note.warn{color:var(--signal)}
+    input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:22px;background:transparent;margin:0;cursor:pointer}
+    input[type=range]::-webkit-slider-runnable-track{height:3px;border-radius:2px;background:var(--ctl)}
+    input[type=range]::-moz-range-track{height:3px;border-radius:2px;background:var(--ctl)}
+    input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:#E9EEF4;margin-top:-5.5px;box-shadow:0 1px 3px rgba(0,0,0,.4)}
+    input[type=range]::-moz-range-thumb{width:14px;height:14px;border:0;border-radius:50%;background:#E9EEF4}
+    input[type=range]:disabled{opacity:.4;cursor:not-allowed}
+    .jrow{display:grid;grid-template-columns:26px minmax(0,1fr) 58px;gap:8px;align-items:center;margin:4px 0}
+    .jrow .j{font-family:var(--mono);font-size:10.5px;color:var(--ink3)}
+    .jrow.sel .j{color:var(--signal)}
+    .jrow output{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:12px;text-align:right}
+    .jrow .nm{grid-column:2/3;font-size:12.5px;color:var(--ink2);margin-bottom:-6px}
+    .btns{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 2px}
+    .btn{border:1px solid var(--line2);background:transparent;border-radius:8px;padding:0 12px;min-height:34px;cursor:pointer;font-size:12.5px;font-weight:500}
+    .btn:hover{background:color-mix(in oklab,var(--surface),white 5%)}
+    .btn.primary{background:var(--signal);border-color:transparent;color:#0F1C2B;font-weight:600}
+    .btn.primary:hover{background:#FFC04A}
+    .btn[aria-pressed=true]{background:var(--ctl);border-color:transparent}
+    .tog{display:flex;justify-content:space-between;align-items:center;min-height:32px;font-size:12.5px;color:var(--ink2);cursor:pointer;position:relative}
+    .tog input{position:absolute;opacity:0;pointer-events:none}
+    .tog i{width:30px;height:17px;border-radius:9px;background:var(--ctl);position:relative;flex:none;transition:background .15s}
+    .tog i::after{content:"";position:absolute;left:2px;top:2px;width:13px;height:13px;border-radius:50%;background:#E9EEF4;transition:transform .15s}
+    .tog input:checked+i{background:#6C8DB2}
+    .tog input:checked+i::after{transform:translateX(13px)}
+    .tog input:focus-visible+i{outline:2px solid #9CC8FF;outline-offset:1px}
+    .reset{margin-top:auto;padding:12px 16px;border-top:1px solid var(--line)}
+    .reset .btn{width:100%}
+
+    /* viewport */
+    .view{position:relative;min-height:0;background:radial-gradient(120% 85% at 45% 22%,var(--lift),var(--ground) 72%);overflow:hidden}
+    .view canvas{position:absolute;inset:0;width:100%;height:100%;display:block;outline:none;touch-action:none}
+    .vlabel{position:absolute;left:24px;top:18px;pointer-events:none}
+    .vlabel span{display:block}
+    .vlabel .hint{font-size:12px;color:var(--ink3);margin-top:2px}
+    svg.ann{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+    svg.ann text{font-family:var(--mono);font-size:10.5px;letter-spacing:.06em}
+    .narr{position:absolute;left:24px;right:24px;bottom:24px;max-width:640px;margin:0 auto;background:var(--glass);-webkit-backdrop-filter:blur(18px) saturate(1.2);backdrop-filter:blur(18px) saturate(1.2);border:1px solid var(--line2);border-radius:14px;padding:16px 18px;box-shadow:0 18px 50px rgba(5,12,22,.35)}
+    .narr[hidden]{display:none}
+    .narr .eyebrow{display:flex;justify-content:space-between;margin-bottom:8px}
+    .narr .eyebrow .lbl:first-child{color:var(--signal)}
+    .narr h3{margin:0;font-size:17px;font-weight:500;line-height:1.4;letter-spacing:-.005em}
+    .narr p{margin:6px 0 0;color:var(--ink2);font-size:13px}
+    .narr .acts{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+
+    /* instrument panel */
+    .chartwrap{position:relative;height:190px;margin:10px 0 6px;background:var(--inset);border:1px solid var(--line);border-radius:8px}
+    .chartwrap canvas{position:absolute;inset:0;width:100%;height:100%}
+    .legend{display:flex;gap:14px;flex-wrap:wrap}
+    .legend span{display:inline-flex;align-items:center;gap:6px}
+    .legend i{display:inline-block;width:16px;height:0;border-top:1.5px solid var(--signal)}
+    .legend i.cmd{border-top:1px dashed var(--ink3)}
+    .legend i.band{height:8px;border:0;background:rgba(200,224,255,.14);border-radius:2px}
+    .tiles{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+    .tile{padding:10px 12px;border-right:1px solid var(--line);border-bottom:1px solid var(--line)}
+    .tile:nth-child(2n){border-right:0}
+    .tile:nth-last-child(-n+2){border-bottom:0}
+    .tile .v{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:20px;line-height:1.2;margin-top:4px;white-space:nowrap}
+    .tile .v small{font-size:11px;color:var(--ink3);margin-left:3px}
+    .tile.bad .lbl,.tile.bad .v{color:var(--fault)}
+    dl.state{display:grid;grid-template-columns:auto minmax(0,1fr);gap:7px 12px;margin:0;font-size:12.5px}
+    dl.state dt{color:var(--ink2)}
+    dl.state dd{margin:0;text-align:right;font-family:var(--mono);font-size:11.5px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+    dd .ok{color:var(--nominal)} dd .bad{color:var(--fault)}
+
+    @media (max-width:1100px){ main{grid-template-columns:260px minmax(0,1fr) 280px} .top .lbl.sub{display:none} }
+    @media (max-width:860px){
+      body{overflow:auto} .app{height:auto;display:block}
+      .top{position:sticky;top:0;flex-wrap:wrap;height:auto;padding:8px 12px;gap:8px}
+      .pills{display:none}
+      main{display:flex;flex-direction:column}
+      .view{order:1;height:64vh;min-height:380px}
+      aside.left{order:2;border-right:0;border-top:1px solid var(--line)}
+      aside.right{order:3;border-left:0;border-top:1px solid var(--line)}
+      .narr{left:12px;right:12px;bottom:12px;padding:12px 14px} .narr h3{font-size:15px}
+    }
+    @media (prefers-reduced-motion:reduce){ .row .chev,.tog i,.tog i::after{transition:none} }
   </style>
   <script type="importmap">
   {
@@ -17,27 +175,203 @@
   </script>
 </head>
 <body>
+<div class="app">
+  <header class="top">
+    <span class="brand">ARMBENCH</span>
+    <span class="lbl sub">5-DOF arm simulator · rev 3.0</span>
+    <div class="mid"><div class="seg" id="modeSeg" role="group" aria-label="Mode">
+      <button type="button" data-v="tour" aria-pressed="true">Tour</button>
+      <button type="button" data-v="explore" aria-pressed="false">Explore</button>
+    </div></div>
+    <div class="pills">
+      <span class="pill"><span class="dot" id="liveDot"></span>LIVE</span>
+      <span class="pill">480 HZ</span>
+      <span class="pill" id="pillG">G 1.00</span>
+      <span class="pill" id="pillCtl">COMPUTED τ</span>
+    </div>
+    <button type="button" class="help" id="helpBtn" aria-expanded="false" aria-label="Help">?</button>
+    <div class="helpcard" id="helpCard" role="dialog" aria-label="Help">
+      <p><b>Look around.</b> Drag to orbit, scroll to zoom, right-drag to pan.</p>
+      <p><b>Set a goal.</b> Drag the amber ball. Boxes you add can be dragged too.</p>
+      <p><b>Colours.</b> Amber is the thing you're working with: the goal, the joint in the chart, the next step. Red means a fault, like a collision or a value out of band.</p>
+      <p><b>Tour or Explore.</b> Tour walks through five short demos. Explore gives you every control.</p>
+    </div>
+  </header>
+
+  <main>
+    <aside class="left" id="left">
+      <div id="tourPane">
+        <div class="sec" style="padding-bottom:6px;border-bottom:0"><div class="sechead" style="margin:0"><h2>Guided tour</h2><span class="lbl">5 demos</span></div></div>
+        <ol class="demos" id="demoList"></ol>
+      </div>
+      <div id="explorePane" hidden>
+        <div class="sec" style="padding-bottom:6px;border-bottom:0"><div class="sechead" style="margin:0"><h2>Explore</h2><span class="lbl">manual control</span></div></div>
+        <div class="rows">
+          <div class="row open" data-row="move">
+            <button type="button" aria-expanded="true"><span class="n">01</span><span>Move the arm</span><span class="sum" id="sumMove"></span><span class="chev">›</span></button>
+            <div class="body">
+              <label class="tog">Follow the amber ball (IK)<input type="checkbox" id="ik"><i></i></label>
+              <div class="ctl"><label>IK solver</label><div class="seg full" id="solverSeg"><button type="button" data-v="dls">Jacobian (DLS)</button><button type="button" data-v="ccd">CCD</button></div></div>
+              <div id="jointRows" style="margin-top:12px"></div>
+              <p class="note" id="jointNote"></p>
+              <div class="btns"><button type="button" class="btn" id="cartBtn">Move tip in a straight line</button><button type="button" class="btn" id="trailClr">Clear trail</button></div>
+              <label class="tog">Show tip trail<input type="checkbox" id="trailOn" checked><i></i></label>
+              <div class="ctl"><label for="cartSpeed">Tip speed<output id="cartSpeedO"></output></label><input type="range" id="cartSpeed" min="0.02" max="0.3" step="0.01"></div>
+            </div>
+          </div>
+          <div class="row" data-row="ctrl">
+            <button type="button" aria-expanded="false"><span class="n">02</span><span>Controller</span><span class="sum" id="sumCtrl"></span><span class="chev">›</span></button>
+            <div class="body">
+              <div class="seg full" id="ctlSeg" role="group" aria-label="Controller"><button type="button" data-v="pid">PID</button><button type="button" data-v="pidg">PID + G</button><button type="button" data-v="ct">Computed τ</button></div>
+              <div class="ctl"><label for="kp">Kp<output id="kpO"></output></label><input type="range" id="kp" min="0" max="400" step="1"></div>
+              <div class="ctl"><label for="ki">Ki<output id="kiO"></output></label><input type="range" id="ki" min="0" max="200" step="1"></div>
+              <div class="ctl"><label for="kd">Kd<output id="kdO"></output></label><input type="range" id="kd" min="0" max="60" step="0.5"></div>
+              <p class="note" id="zetaNote"></p>
+              <div class="ctl"><label for="grav">Gravity<output id="gravO"></output></label><input type="range" id="grav" min="0" max="1" step="0.05"></div>
+            </div>
+          </div>
+          <div class="row" data-row="paths">
+            <button type="button" aria-expanded="false"><span class="n">03</span><span>Paths</span><span class="sum" id="sumPaths"></span><span class="chev">›</span></button>
+            <div class="body">
+              <p class="note" style="margin-top:0">Pose the arm, capture A, pose it again, capture B, then play. The move follows a smooth speed profile.</p>
+              <div class="btns"><button type="button" class="btn" id="capA">Capture A</button><button type="button" class="btn" id="capB">Capture B</button><button type="button" class="btn" id="playAB">Play A → B</button></div>
+              <label class="tog">Loop A ↔ B<input type="checkbox" id="loop"><i></i></label>
+              <div class="ctl"><label for="vmax">Max joint speed<output id="vmaxO"></output></label><input type="range" id="vmax" min="10" max="180" step="5"></div>
+              <div class="ctl"><label for="smooth">Smoothness<output id="smoothO"></output></label><input type="range" id="smooth" min="0.05" max="0.5" step="0.05"></div>
+              <p class="note" id="pathNote"></p>
+            </div>
+          </div>
+          <div class="row" data-row="plan">
+            <button type="button" aria-expanded="false"><span class="n">04</span><span>Motion planning</span><span class="sum" id="sumPlan"></span><span class="chev">›</span></button>
+            <div class="body">
+              <p class="note" style="margin-top:0">Add boxes, drag them into the way, then plan. RRT searches joint space for a route that touches nothing.</p>
+              <div class="btns"><button type="button" class="btn" id="addBox">Add box</button><button type="button" class="btn" id="clrBox">Clear boxes</button><button type="button" class="btn" id="planBtn">Plan path to ball</button></div>
+              <label class="tog">Show search tree<input type="checkbox" id="treeOn" checked><i></i></label>
+              <div class="ctl"><label for="rrtStep">RRT step<output id="rrtStepO"></output></label><input type="range" id="rrtStep" min="0.05" max="0.6" step="0.05"></div>
+              <div class="ctl"><label for="bias">Goal bias<output id="biasO"></output></label><input type="range" id="bias" min="0" max="0.5" step="0.05"></div>
+              <p class="note" id="planNote"></p>
+            </div>
+          </div>
+          <div class="row" data-row="adv">
+            <button type="button" aria-expanded="false"><span class="n">05</span><span>Advanced</span><span class="sum" id="sumAdv"></span><span class="chev">›</span></button>
+            <div class="body">
+              <div class="ctl"><label for="lambda">DLS damping λ<output id="lambdaO"></output></label><input type="range" id="lambda" min="0.001" max="0.2" step="0.001"></div>
+              <label class="tog">Stop at collisions<input type="checkbox" id="block" checked><i></i></label>
+              <label class="tog">Commanded pose (ghost)<input type="checkbox" id="ghostOn"><i></i></label>
+              <label class="tog">Collision capsules<input type="checkbox" id="capsOn"><i></i></label>
+              <label class="tog">Joint frames<input type="checkbox" id="framesOn"><i></i></label>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="reset"><button type="button" class="btn" id="resetBtn">Reset scene</button></div>
+    </aside>
+
+    <div class="view" id="view">
+      <div class="vlabel"><span class="lbl">Viewport · perspective</span><span class="hint">Drag to orbit · scroll to zoom · drag the amber ball</span></div>
+      <svg class="ann" id="ann" aria-hidden="true"></svg>
+      <section class="narr" id="narr" aria-live="polite">
+        <div class="eyebrow"><span class="lbl" id="narrDemo"></span><span class="lbl" id="narrStep"></span></div>
+        <h3 id="narrHead"></h3>
+        <p id="narrText"></p>
+        <div class="acts"><button type="button" class="btn" id="narrBack">Back</button><button type="button" class="btn" id="narrAlt" hidden></button><button type="button" class="btn primary" id="narrGo"></button></div>
+      </section>
+    </div>
+
+    <aside class="right">
+      <div class="sec">
+        <div class="sechead"><h2>Joint trace</h2><span class="lbl" id="winLbl">3.3 s window</span></div>
+        <div class="seg mono full" id="plotSeg" role="group" aria-label="Joint shown in the chart"></div>
+        <div class="chartwrap"><canvas id="chart" role="img" aria-label="Commanded and actual angle of the selected joint over the last few seconds"></canvas></div>
+        <div class="legend lbl"><span><i class="cmd"></i>Command</span><span><i></i>Actual</span><span><i class="band"></i>±2% band</span></div>
+      </div>
+      <div class="sec">
+        <div class="tiles">
+          <div class="tile" id="tOver"><span class="lbl">Overshoot</span><div class="v">—</div></div>
+          <div class="tile" id="tRise"><span class="lbl">Rise 10–90%</span><div class="v">—</div></div>
+          <div class="tile" id="tSettle"><span class="lbl">Settling ±2%</span><div class="v">—</div></div>
+          <div class="tile" id="tErr"><span class="lbl">Steady err</span><div class="v">—</div></div>
+          <div class="tile" id="tTau"><span class="lbl">Motor τ</span><div class="v">—</div></div>
+          <div class="tile" id="tG"><span class="lbl">Gravity load</span><div class="v">—</div></div>
+        </div>
+      </div>
+      <div class="sec" style="border-bottom:0">
+        <div class="sechead"><h2>State</h2><span class="lbl" id="stateJoint"></span></div>
+        <dl class="state" id="state"></dl>
+      </div>
+    </aside>
+  </main>
+</div>
   <script type="module">
     import * as THREE from "three";
     import { OrbitControls } from "three/addons/controls/OrbitControls.js";
     import { DragControls } from "three/addons/controls/DragControls.js";
+    import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 
     // ---- CORE ----
+    const view = document.getElementById("view");
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0D1017);
-    const camera = new THREE.PerspectiveCamera(50, innerWidth/innerHeight, 0.01, 100);
-    camera.position.set(0.4, 0.4, 0.4);
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(innerWidth, innerHeight);
-    renderer.setPixelRatio(devicePixelRatio);
+    const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 10);
+    camera.position.set(0.50, 0.30, 0.60);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    renderer.toneMapping = THREE.AgXToneMapping; renderer.toneMappingExposure = 1.05;
+    renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.VSMShadowMap;
     renderer.domElement.id = "scene3d";
-    document.body.appendChild(renderer.domElement);
+    view.prepend(renderer.domElement);
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, 0.15, 0);
-    scene.add(new THREE.GridHelper(1, 20, 0x4FB8FF, 0x222a35));
-    scene.add(new THREE.AxesHelper(0.2));
-    scene.add(new THREE.AmbientLight(0xffffff, 0.6));
-    const dl = new THREE.DirectionalLight(0xffffff, 0.8); dl.position.set(1,2,1); scene.add(dl);
+    controls.target.set(0.03, 0.075, 0); controls.enableDamping = true; controls.dampingFactor = 0.08;
+    controls.minDistance = 0.18; controls.maxDistance = 1.6; controls.maxPolarAngle = Math.PI * 0.49;
+
+    // studio lighting for reflections: what makes metal read as metal
+    function studio(){
+      const st = new THREE.Scene(); st.background = new THREE.Color(0x161C25);
+      const panel = (w, h, pos, k, col = 0xFFFFFF) => {
+        const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ color:col, side:THREE.DoubleSide }));
+        m.material.color.multiplyScalar(k); m.position.set(...pos); m.lookAt(0, 0, 0); st.add(m);
+      };
+      panel(10, 6, [0, 9, 1.5], 3.6);                  // overhead softbox
+      panel(1.2, 7, [7, 2.5, 5], 8);                   // key strip, front right
+      panel(1.0, 7, [-7, 2.5, -4.5], 5, 0xDCE8FF);     // rim strip, back left
+      panel(5, 2, [-7, 0.6, 5], 1.0);                  // low fill card
+      panel(3, 1.2, [2, 3, -8], 1.6);                  // small kicker behind
+      const fl = new THREE.Mesh(new THREE.PlaneGeometry(60, 60), new THREE.MeshBasicMaterial({ color:0x1E2D40 }));
+      fl.rotation.x = -Math.PI / 2; fl.position.y = -2.5; st.add(fl);
+      return st;
+    }
+    scene.environment = new THREE.PMREMGenerator(renderer).fromScene(studio(), 0.02).texture;
+    scene.fog = new THREE.Fog(0x26405E, 0.8, 1.9);
+    scene.add(new THREE.HemisphereLight(0xD6E2F0, 0x1A2430, 0.25));
+    const key = new THREE.DirectionalLight(0xFFF3E4, 2.8);
+    key.position.set(0.32, 0.62, 0.3); key.castShadow = true;
+    Object.assign(key.shadow.camera, { left:-0.34, right:0.34, top:0.34, bottom:-0.34, near:0.1, far:1.6 });
+    key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 9; key.shadow.blurSamples = 20; key.shadow.bias = -0.0004;
+    scene.add(key);
+    const rim = new THREE.DirectionalLight(0xC4D8EE, 1.1); rim.position.set(-0.45, 0.32, -0.5); scene.add(rim);
+
+    // floor: soft shadow, contact shadow, 10 mm grid, reach rings
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(3, 3), new THREE.ShadowMaterial({ color:0x050B14, opacity:0.42 }));
+    floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+    {
+      const cv = document.createElement("canvas"); cv.width = cv.height = 256;
+      const g = cv.getContext("2d"), gr = g.createRadialGradient(128, 128, 40, 128, 128, 128);
+      gr.addColorStop(0, "rgba(3,7,12,0.75)"); gr.addColorStop(1, "rgba(3,7,12,0)");
+      g.fillStyle = gr; g.fillRect(0, 0, 256, 256);
+      const blob = new THREE.Mesh(new THREE.PlaneGeometry(0.15, 0.15),
+        new THREE.MeshBasicMaterial({ map:new THREE.CanvasTexture(cv), transparent:true, depthWrite:false }));
+      blob.rotation.x = -Math.PI / 2; blob.position.y = 0.0003; scene.add(blob);
+    }
+    const gridMat = (op) => new THREE.LineBasicMaterial({ color:0xB4D0EE, transparent:true, opacity:op, depthWrite:false });
+    const minor = new THREE.GridHelper(1.2, 120); minor.material = gridMat(0.07); minor.position.y = 0.0001; scene.add(minor);
+    const major = new THREE.GridHelper(1.2, 12);  major.material = gridMat(0.16); major.position.y = 0.0002; scene.add(major);
+    function floorCircle(r, dashed, op){
+      const pts = []; for (let k = 0; k <= 160; k++){ const a = k / 160 * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * r, 0.0004, Math.sin(a) * r)); }
+      const g = new THREE.BufferGeometry().setFromPoints(pts);
+      const m = dashed ? new THREE.LineDashedMaterial({ color:0xDCEAF8, dashSize:0.006, gapSize:0.005, transparent:true, opacity:op })
+                       : new THREE.LineBasicMaterial({ color:0xDCEAF8, transparent:true, opacity:op });
+      const l = new THREE.Line(g, m); if (dashed) l.computeLineDistances(); scene.add(l);
+    }
+    floorCircle(0.29, true, 0.5); floorCircle(0.1, false, 0.14); floorCircle(0.2, false, 0.14);
 
     // ---- THE ARM ----
     const ARM = [
@@ -52,12 +386,6 @@
     for (const spec of ARM) {
       const joint = new THREE.Group();
       joint.position.y = parentLen; parent.add(joint);
-      const link = new THREE.Mesh(new THREE.BoxGeometry(0.03, spec.len, 0.03),
-        new THREE.MeshStandardMaterial({ color: 0xFF8A3D }));
-      link.position.y = spec.len/2; joint.add(link);
-      spec.linkMesh = link;
-      joint.add(new THREE.Mesh(new THREE.SphereGeometry(0.018),
-        new THREE.MeshStandardMaterial({ color: 0x4FB8FF })));
       joint.userData = spec; spec.target = 0; spec.vel = 0; spec.integ = 0;
       joints.push(joint); parent = joint; parentLen = spec.len;
     }
@@ -67,13 +395,259 @@
     const endEffector = new THREE.Object3D();
     endEffector.position.y = lastSpec.len;
     joints[joints.length-1].add(endEffector);
-    endEffector.add(new THREE.Mesh(new THREE.SphereGeometry(0.012),
-      new THREE.MeshStandardMaterial({ color: 0x4ED6A0 })));
+
+    // ---- ARM MODEL ----
+    // Visual model for the 5-joint arm. It hangs real parts on the existing joint groups
+    // (link i lives in joint i's frame, along +y; pitch joints turn about z, yaw/roll about y)
+    // and removes the placeholder boxes. Physics, IK and collision code are untouched.
+    // Returns { setJointState(i, "idle"|"active"|"fault"), setGrip(metres), linkMats, capsules }
+    function buildArmModel(THREE, RoundedBoxGeometry, scene, joints, endEffector, linkR){
+      const env = (m, k) => (m.envMapIntensity = k, m);
+      const MAT = {
+        alu:    env(new THREE.MeshPhysicalMaterial({ color:0xC9CFD6, metalness:1, roughness:0.42 }), 1.15),
+        aluDk:  env(new THREE.MeshPhysicalMaterial({ color:0x6A717A, metalness:1, roughness:0.3 }), 1.0),
+        anod:   env(new THREE.MeshPhysicalMaterial({ color:0x30363F, metalness:1, roughness:0.3 }), 1.0),   // black-anodized aluminium: still a metal
+        cast:   env(new THREE.MeshPhysicalMaterial({ color:0x1C2026, metalness:0.2, roughness:0.62, clearcoat:0.3, clearcoatRoughness:0.6 }), 0.8),   // powder-coated base
+        gap:    new THREE.MeshBasicMaterial({ color:0x06080B }),
+        bolt:   env(new THREE.MeshStandardMaterial({ color:0x3C4148, metalness:1, roughness:0.26 }), 1.0),
+        rubber: new THREE.MeshStandardMaterial({ color:0x121418, roughness:0.95 }),
+      };
+      // real blasted and anodized parts are never perfectly even: soft patches of roughness and tone
+      function finish(mat, rough = 0.1, tone = 0.05){
+        mat.onBeforeCompile = (sh) => {
+          sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vWP;")
+            .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+          sh.fragmentShader = sh.fragmentShader.replace("#include <common>", `#include <common>
+    varying vec3 vWP;
+    float hh(vec3 p){ p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+    float vn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(mix(hh(i), hh(i + vec3(1,0,0)), f.x), mix(hh(i + vec3(0,1,0)), hh(i + vec3(1,1,0)), f.x), f.y),
+                 mix(mix(hh(i + vec3(0,0,1)), hh(i + vec3(1,0,1)), f.x), mix(hh(i + vec3(0,1,1)), hh(i + vec3(1,1,1)), f.x), f.y), f.z); }`)
+            .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+    float nz = vn(vWP * 260.0) * 0.65 + vn(vWP * 900.0) * 0.35;
+    roughnessFactor = clamp(roughnessFactor + (nz - 0.5) * ${rough.toFixed(3)}, 0.05, 1.0);
+    diffuseColor.rgb *= 1.0 + (nz - 0.5) * ${tone.toFixed(3)};`);
+        };
+        mat.customProgramCacheKey = () => "finish" + rough + tone;
+        return mat;
+      }
+      finish(MAT.alu, 0.04, 0.015); finish(MAT.aluDk, 0.06, 0.02); finish(MAT.anod, 0.06, 0.0); finish(MAT.cast, 0.1, 0.06);
+      const RING = { idle:[0x39434F, 0x000000, 0], active:[0xFFB020, 0xFFA010, 0.9], fault:[0xFF4A3D, 0xFF3020, 0.9] };
+      const ringMat = () => new THREE.MeshStandardMaterial({ color:RING.idle[0], roughness:0.45, metalness:0.1, toneMapped:false });   // signal colours stay exact
+
+      // helpers -------------------------------------------------------------
+      const add = (geo, mat, parent, cast = true) => {
+        const m = new THREE.Mesh(geo, mat); m.castShadow = cast; parent.add(m); return m; };
+      const V2 = (p) => new THREE.Vector2(p[0], p[1]);
+      const lathe = (pts, seg = 72) => new THREE.LatheGeometry(pts.map(V2), seg);          // turned about y
+      const latheZ = (pts, seg = 72) => lathe(pts, seg).rotateX(Math.PI / 2);               // turned about z
+      const BOLT = new THREE.CylinderGeometry(0.0015, 0.0015, 0.0012, 18);
+      const SOCK = new THREE.CylinderGeometry(0.0007, 0.0007, 0.0003, 6);
+      // ring of socket-head bolts in the local x–z plane, heads up (+y), seated at height h
+      function bolts(parent, n, r, h, phase = 0){
+        for (let k = 0; k < n; k++){
+          const a = phase + k * 2 * Math.PI / n, x = Math.cos(a) * r, z = Math.sin(a) * r;
+          add(BOLT, MAT.bolt, parent, false).position.set(x, h + 0.0006, z);
+          add(SOCK, MAT.gap, parent, false).position.set(x, h + 0.00125, z);
+        }
+      }
+      // flat annulus, facing +y
+      const annulus = (r0, r1, y) => new THREE.RingGeometry(r0, r1, 64).rotateX(-Math.PI / 2).translate(0, y, 0);
+      // side profile of a link: two circles joined by tangent lines, with an optional through-slot
+      function boneShape(L, r0, r1, slot){
+        const s = new THREE.Shape(), phi = Math.asin((r0 - r1) / L), c = Math.cos(phi), sn = Math.sin(phi);
+        s.moveTo(r0 * c, r0 * sn);
+        s.lineTo(r1 * c, L + r1 * sn);
+        s.absarc(0, L, r1, phi, Math.PI - phi, false);
+        s.lineTo(-r0 * c, r0 * sn);
+        s.absarc(0, 0, r0, Math.PI - phi, 2 * Math.PI + phi, false);
+        if (slot){
+          const [a, b, w] = slot, h = new THREE.Path();
+          h.moveTo(w, a); h.lineTo(w, b); h.absarc(0, b, w, 0, Math.PI, false);
+          h.lineTo(-w, a); h.absarc(0, a, w, Math.PI, 2 * Math.PI, false);
+          s.holes.push(h);
+        }
+        return s;
+      }
+      function extrudeZ(shape, thick, bevel = 0.0006){
+        const depth = thick - 2 * bevel;
+        const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled:true, bevelThickness:bevel,
+          bevelSize:bevel, bevelSegments:3, curveSegments:48 });
+        return g.translate(0, 0, -depth / 2);
+      }
+      // actuator housing on a pitch joint: dark body along z, machined caps, status rings
+      // lathe profile [r, axial] for a turned cylinder from a to b: chamfered ends, V-grooves at distances from each end
+      // (oneEnd: grooves measured from the top end only, like cooling rings on a motor can)
+      function turned(R, a, b, c, grooves, oneEnd = false){
+        const d = 0.00045, w = 0.0004, cuts = [];
+        for (const g of grooves){ cuts.push(b - g); if (!oneEnd) cuts.push(a + g); }
+        cuts.sort((x, y) => x - y);
+        const pts = [[0, a], [R - c, a], [R, a + c]];
+        for (const z of cuts) pts.push([R, z - w], [R - d, z], [R, z + w]);
+        pts.push([R, b - c], [R - c, b], [0, b]);
+        return pts;
+      }
+      function housing(parent, R, h, ring){
+        const c = 0.0009;
+        add(latheZ(turned(R, -h, h, c, [0.0028, 0.0052])), MAT.anod, parent);
+        for (const side of [1, -1]){
+          const cap = new THREE.Group(); cap.rotation.x = side * Math.PI / 2; cap.position.z = side * h; parent.add(cap);
+          const rc = R * 0.62;
+          add(lathe([[0,0],[rc,0],[rc,0.0005],[rc-0.0004,0.0008],[0,0.0008]]), MAT.aluDk, cap, false);
+          bolts(cap, R > 0.017 ? 6 : 5, rc * 0.72, 0.0008, Math.PI / 6);
+          add(new THREE.CylinderGeometry(rc * 0.26, rc * 0.26, 0.0004, 32), MAT.aluDk, cap, false).position.y = 0.001;
+          add(annulus(R * 0.72, R * 0.86, 0.0002), ring, cap, false);
+        }
+      }
+      function labelTexture(text){
+        const cv = document.createElement("canvas"); cv.width = 512; cv.height = 96;
+        const g = cv.getContext("2d");
+        g.fillStyle = "#AEB8C4"; g.font = "500 54px 'Geist Mono', ui-monospace, monospace";
+        g.textBaseline = "middle"; g.textAlign = "center";
+        if (g.letterSpacing !== undefined) g.letterSpacing = "10px";
+        g.fillText(text, 256, 50);
+        const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
+      }
+
+      // strip the placeholder meshes (boxes + spheres), keep child joints and the end-effector
+      for (const j of joints) for (const ch of [...j.children]) if (ch.isMesh) j.remove(ch);
+      for (const ch of [...endEffector.children]) if (ch.isMesh) endEffector.remove(ch);
+
+      const rings = joints.map(ringMat);
+      const linkMats = joints.map(() => finish(MAT.alu.clone(), 0.04, 0.015));
+
+      // ---- fixed pedestal (bolted to the bench, does not turn) ----
+      const base = new THREE.Group(); scene.add(base);
+      add(lathe([[0,0],[0.0545,0],[0.0565,0.0015],[0.0565,0.0055],[0.0555,0.0062],[0.0505,0.0062],
+                 [0.0478,0.009],[0.0462,0.0152],[0.0455,0.0158],[0,0.0158]]), MAT.cast, base);
+      add(new THREE.CylinderGeometry(0.0452, 0.0452, 0.0018, 72), MAT.gap, base, false).position.y = 0.01665;
+      bolts(base, 6, 0.0532, 0.0062);
+      const gland = add(new THREE.CylinderGeometry(0.0042, 0.0046, 0.007, 24), MAT.anod, base);
+      gland.rotation.z = Math.PI / 2; gland.position.set(-0.05, 0.0048, 0);
+      const cable = new THREE.CatmullRomCurve3([[-0.053,0.0048,0],[-0.062,0.0042,0],[-0.072,0.0024,0.004],
+        [-0.095,0.0024,0.022],[-0.14,0.0024,0.036],[-0.2,0.0024,0.04]].map(p => new THREE.Vector3(...p)));
+      add(new THREE.TubeGeometry(cable, 80, 0.0023, 14), MAT.rubber, base);
+
+      // ---- J1 base yaw: turntable, hub and shoulder yoke ----
+      const j0 = joints[0];
+      add(lathe([[0,0.0175],[0.0448,0.0175],[0.0465,0.0192],[0.0465,0.0238],[0.0442,0.0262],[0,0.0262]]), linkMats[0], j0);
+      add(new THREE.CylinderGeometry(0.04668, 0.04668, 0.0022, 96, 1, true), rings[0], j0, false).position.y = 0.0215;
+      bolts(j0, 8, 0.038, 0.0262, Math.PI / 8);
+      add(new RoundedBoxGeometry(0.052, 0.012, 0.059, 3, 0.0025), MAT.anod, j0).position.y = 0.0322;
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.03, 0.0056),
+        new THREE.MeshBasicMaterial({ map:labelTexture("ARMBENCH"), transparent:true, depthWrite:false }));
+      plate.rotation.y = Math.PI / 2; plate.position.set(0.02605, 0.0322, 0); j0.add(plate);
+      const cheek = new THREE.Shape();
+      cheek.moveTo(-0.024, 0.034); cheek.lineTo(0.024, 0.034); cheek.lineTo(0.024, 0.06);
+      cheek.absarc(0, 0.06, 0.024, 0, Math.PI, false); cheek.lineTo(-0.024, 0.034);
+      const cheekGeo = extrudeZ(cheek, 0.0075, 0.0005);
+      for (const side of [1, -1]){
+        add(cheekGeo, linkMats[0], j0).position.z = side * 0.026;
+        const pin = new THREE.Group(); pin.rotation.x = side * Math.PI / 2;
+        pin.position.set(0, 0.06, side * 0.02975); j0.add(pin);
+        add(lathe([[0,0],[0.0118,0],[0.0118,0.0005],[0.0113,0.0009],[0,0.0009]]), MAT.aluDk, pin, false);
+        bolts(pin, 6, 0.0085, 0.0009, Math.PI / 6);
+        add(new THREE.CylinderGeometry(0.0034, 0.0034, 0.0004, 32), MAT.aluDk, pin, false).position.y = 0.0011;
+        add(annulus(0.0134, 0.0154, 0.0002), rings[1], pin, false);
+      }
+
+      // ---- J2 shoulder pitch + upper arm (100 mm) ----
+      housing(joints[1], 0.0205, 0.0205, new THREE.MeshBasicMaterial({ visible:false }));   // ends hidden by the yoke
+      add(extrudeZ(boneShape(0.10, 0.0158, 0.0128, [0.03, 0.07, 0.0042]), 0.022), linkMats[1], joints[1]);
+
+      // ---- J3 elbow pitch + forearm (90 mm) ----
+      housing(joints[2], 0.0175, 0.0175, rings[2]);
+      add(extrudeZ(boneShape(0.09, 0.0128, 0.0108, [0.026, 0.064, 0.0035]), 0.019), linkMats[2], joints[2]);
+
+      // ---- J4 wrist pitch + wrist link with the roll motor (60 mm) ----
+      housing(joints[3], 0.0148, 0.0145, rings[3]);
+      add(extrudeZ(boneShape(0.032, 0.0115, 0.0102), 0.017), linkMats[3], joints[3]);
+      add(lathe(turned(0.0132, 0.026, 0.0546, 0.0009, [0.0045, 0.0075, 0.0105, 0.0135], true)), MAT.anod, joints[3]);
+      add(new THREE.CylinderGeometry(0.01326, 0.01326, 0.0018, 72, 1, true), rings[4], joints[3], false).position.y = 0.0505;
+      add(lathe([[0,0.0546],[0.0124,0.0546],[0.0124,0.0588],[0.0115,0.06],[0,0.06]]), linkMats[3], joints[3]);
+
+      // ---- J5 wrist roll + parallel gripper (40 mm to the tool point) ----
+      const j4 = joints[4];
+      add(lathe([[0,0],[0.0118,0],[0.0124,0.0006],[0.0124,0.0034],[0.0118,0.004],[0,0.004]]), linkMats[4], j4);
+      bolts(j4, 4, 0.0088, 0.004, Math.PI / 4);
+      add(new RoundedBoxGeometry(0.040, 0.010, 0.017, 3, 0.0018), MAT.anod, j4).position.y = 0.009;
+      add(new RoundedBoxGeometry(0.038, 0.0018, 0.006, 2, 0.0006), MAT.aluDk, j4).position.y = 0.0147;
+      const fs = new THREE.Shape();
+      fs.moveTo(0, 0.0138); fs.lineTo(0.0095, 0.0138); fs.lineTo(0.0095, 0.0196); fs.lineTo(0.0042, 0.034);
+      fs.lineTo(0.0042, 0.0405); fs.quadraticCurveTo(0.0042, 0.0425, 0.0022, 0.0425); fs.lineTo(0, 0.0425); fs.lineTo(0, 0.0138);
+      const fingerGeo = extrudeZ(fs, 0.012, 0.0004);
+      const padGeo = new RoundedBoxGeometry(0.0014, 0.012, 0.0098, 2, 0.0004);
+      const fingers = [1, -1].map(side => {
+        const f = new THREE.Group(); f.scale.x = side; j4.add(f);
+        add(fingerGeo, linkMats[4], f);
+        add(padGeo, MAT.rubber, f, false).position.set(-0.0012, 0.0352, 0);
+        return f;
+      });
+      function setGrip(gap){ for (const [k, f] of fingers.entries()) f.position.x = (k ? -1 : 1) * (gap / 2 + 0.0019); }
+      setGrip(0.016);
+
+      // ---- collision capsules (what the collision checker actually tests) ----
+      const capMat = new THREE.MeshBasicMaterial({ color:0xBFE0FF, transparent:true, opacity:0.16, depthWrite:false });
+      const capLine = new THREE.LineBasicMaterial({ color:0xBFE0FF, transparent:true, opacity:0.45 });
+      const capList = [];
+      joints.forEach((j, i) => {
+        const L = j.userData.len, g = new THREE.CapsuleGeometry(linkR, L, 8, 24);
+        const m = new THREE.Mesh(g, capMat); m.position.y = L / 2; m.renderOrder = 5; j.add(m);
+        const w = new THREE.LineSegments(new THREE.EdgesGeometry(g, 30), capLine); w.position.y = L / 2; j.add(w);
+        capList.push(m, w);
+      });
+
+      function setJointState(i, state){
+        const [c, e, k] = RING[state] || RING.idle, r = rings[i];
+        r.color.setHex(c); r.emissive.setHex(e); r.emissiveIntensity = k;
+        const lm = linkMats[i];
+        lm.emissive.setHex(state === "fault" ? 0xFF3B30 : 0x000000); lm.emissiveIntensity = state === "fault" ? 0.22 : 0;
+      }
+      function showCapsules(on){ for (const m of capList) m.visible = on; }
+      showCapsules(false);
+
+      // translucent copy of the arm, for showing a commanded pose next to the real one
+      function makeGhost(){
+        const saved = joints.map(j => j.userData);
+        joints.forEach(j => j.userData = { axis:j.userData.axis });
+        const g = joints[0].clone(true);
+        joints.forEach((j, i) => j.userData = saved[i]);
+        const mat = new THREE.MeshBasicMaterial({ color:0xDCEBFA, transparent:true, opacity:0.12, depthWrite:false });
+        const drop = [];
+        g.traverse(o => {
+          if (o.isLine || o.isLineSegments || (o.isMesh && o.material === capMat)) drop.push(o);
+          else if (o.isMesh){ o.material = mat; o.castShadow = false; o.renderOrder = 3; }
+        });
+        drop.forEach(o => o.parent.remove(o));
+        const gj = []; g.traverse(o => { if (o.userData && o.userData.axis) gj.push(o); });
+        scene.add(g);
+        return { group:g, joints:gj, mat, setAngles(rad){ gj.forEach((j, i) => j.rotation[j.userData.axis] = rad[i]); } };
+      }
+      return { setJointState, setGrip, showCapsules, makeGhost, linkMats };
+    }
+    // ---- END ARM MODEL ----
+    const LINK_R_VIS = 0.016;
+    const arm = buildArmModel(THREE, RoundedBoxGeometry, scene, joints, endEffector, LINK_R_VIS);
+    const ghost = arm.makeGhost(); ghost.group.visible = false;
+    const frames = joints.map(j => { const a = new THREE.AxesHelper(0.035); a.visible = false; a.material.depthTest = false; a.renderOrder = 9; j.add(a); return a; });
 
     // ---- IK TARGET ----
-    const target = new THREE.Mesh(new THREE.SphereGeometry(0.02),
-      new THREE.MeshStandardMaterial({ color: 0xFF4D6D }));
-    target.position.set(0.12, 0.22, 0.0); scene.add(target);
+    // amber = the goal. A larger invisible sphere makes it easy to grab; a drop line and floor mark show where it is in depth.
+    const target = new THREE.Mesh(new THREE.SphereGeometry(0.02, 16, 12),
+      new THREE.MeshBasicMaterial({ transparent:true, opacity:0, depthWrite:false }));
+    const targetCore = new THREE.Mesh(new THREE.SphereGeometry(0.0095, 32, 24),
+      new THREE.MeshBasicMaterial({ color:0xFFB020, toneMapped:false }));
+    targetCore.raycast = () => {}; target.add(targetCore);
+    const halo = new THREE.Mesh(new THREE.RingGeometry(0.0125, 0.0135, 48),
+      new THREE.MeshBasicMaterial({ color:0xFFB020, transparent:true, opacity:0.55, toneMapped:false, side:THREE.DoubleSide }));
+    halo.raycast = () => {}; target.add(halo);
+    target.position.set(0.15, 0.16, 0.08); scene.add(target);
+    const dropGeo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
+    const dropLine = new THREE.Line(dropGeo, new THREE.LineDashedMaterial({ color:0xFFB020, dashSize:0.004, gapSize:0.004, transparent:true, opacity:0.55, toneMapped:false }));
+    scene.add(dropLine);
+    const floorMark = new THREE.Mesh(new THREE.RingGeometry(0.006, 0.0075, 40).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color:0xFFB020, transparent:true, opacity:0.6, toneMapped:false }));
+    scene.add(floorMark);
     const drag = new DragControls([target], camera, renderer.domElement);
     drag.addEventListener("dragstart", () => controls.enabled = false);
     drag.addEventListener("dragend",   () => controls.enabled = true);
@@ -366,17 +940,21 @@
       for(let i=0;i<seg.length;i++) for(let k=i+2;k<seg.length;k++){
         if(segSegDist(seg[i][0],seg[i][1],seg[k][0],seg[k][1])<LINK_R*2){ hit[i]=hit[k]=true; self=true; }
       }
+      for(let i=2;i<pts.length;i++) if(pts[i].y-JOINT_R[i]<0){ hit[i-1]=true; ground=true; }   // housings vs floor
       let obst=false;
       for(let b=0;b<OBSTACLES.length;b++) for(let i=0;i<seg.length;i++)
-        if(segBoxHit(seg[i][0],seg[i][1],OBSTACLES[b],LINK_R)){ hit[i]=true; obst=true; }
+        if(segBoxHit(seg[i][0],seg[i][1],OBSTACLES[b],LINK_R) || pointBoxDist(pts[i],OBSTACLES[b])<JOINT_R[i]){ hit[i]=true; obst=true; }
       return {hit, ground, self, obst, any:ground||self||obst};
     }
 
     // ---- OBSTACLES ----
     const OBSTACLES = [];
+    // the 3D model's actuator housings, as spheres at each joint (m): base, shoulder, elbow, wrist, roll
+    const JOINT_R = [0, 0.021, 0.018, 0.015, 0.0135];
     function addObstacle(pos, size){
       const m=new THREE.Mesh(new THREE.BoxGeometry(size.x,size.y,size.z),
-        new THREE.MeshStandardMaterial({ color:0x6C7A8C, transparent:true, opacity:0.75 }));
+        new THREE.MeshPhysicalMaterial({ color:0x8592A3, metalness:0.15, roughness:0.55, transparent:true, opacity:0.92 }));
+      m.castShadow=true;
       m.position.copy(pos); m.userData.half=size.clone().multiplyScalar(0.5);
       scene.add(m); OBSTACLES.push(m); return m;
     }
@@ -426,9 +1004,11 @@
       for(let i=0;i<seg.length && !hit;i++)                        // self, non-adjacent links only
         for(let k=i+2;k<seg.length && !hit;k++)
           if(segSegDist(seg[i][0],seg[i][1],seg[k][0],seg[k][1])<LINK_R*2) hit=true;
-      for(let b=0;b<OBSTACLES.length && !hit;b++)                  // obstacles
+      for(let i=2;i<seg.length && !hit;i++)                         // joint housings vs ground
+        if(seg[i][0].y-JOINT_R[i]<0) hit=true;
+      for(let b=0;b<OBSTACLES.length && !hit;b++)                  // obstacles: links and joint housings
         for(let i=0;i<seg.length && !hit;i++)
-          if(segBoxHit(seg[i][0],seg[i][1],OBSTACLES[b],LINK_R)) hit=true;
+          if(segBoxHit(seg[i][0],seg[i][1],OBSTACLES[b],LINK_R) || pointBoxDist(seg[i][0],OBSTACLES[b])<JOINT_R[i]) hit=true;
       setConfig(saved);
       return hit;
     }
@@ -518,7 +1098,7 @@
     // ---- CARTESIAN STRAIGHT-LINE MOTION (tip moves along a line, IK every frame) ----
     const CART = { active:false, t:0, T:1, speed:0.08, from:new THREE.Vector3(), to:new THREE.Vector3() };
     const guideGeo=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]);
-    const guideLine=new THREE.Line(guideGeo, new THREE.LineDashedMaterial({ color:0x4FB8FF, dashSize:0.01, gapSize:0.006 }));
+    const guideLine=new THREE.Line(guideGeo, new THREE.LineDashedMaterial({ color:0xDCEAF8, dashSize:0.006, gapSize:0.005, transparent:true, opacity:0.8 }));
     guideLine.visible=false; scene.add(guideLine);
     function startCartesian(){
       endEffector.getWorldPosition(CART.from); target.getWorldPosition(CART.to);
@@ -534,7 +1114,7 @@
     const trailGeo=new THREE.BufferGeometry();
     trailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos, 3));
     trailGeo.setDrawRange(0, 0);
-    const trailLine=new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color:0x4ED6A0, transparent:true, opacity:0.65 }));
+    const trailLine=new THREE.Line(trailGeo, new THREE.LineBasicMaterial({ color:0xEAF1F8, transparent:true, opacity:0.85 }));
     trailLine.frustumCulled=false; scene.add(trailLine);
     let trailCount=0;
     const _trailP=new THREE.Vector3(), _lastTrail=new THREE.Vector3();
@@ -549,10 +1129,10 @@
     // ---- PLANNER VISUALS ----
     const treeGeo=new THREE.BufferGeometry();
     const treeLines=new THREE.LineSegments(treeGeo,
-      new THREE.LineBasicMaterial({ color:0x9C6CFF, transparent:true, opacity:0.35 }));
+      new THREE.LineBasicMaterial({ color:0x8FB0D4, transparent:true, opacity:0.3 }));
     treeLines.frustumCulled=false; scene.add(treeLines);
     const pathGeo=new THREE.BufferGeometry();
-    const pathLine=new THREE.Line(pathGeo, new THREE.LineBasicMaterial({ color:0xFFD166, linewidth:2 }));
+    const pathLine=new THREE.Line(pathGeo, new THREE.LineBasicMaterial({ color:0xFFFFFF, linewidth:2 }));
     pathLine.frustumCulled=false; scene.add(pathLine);
     function tipAt(q){ const saved=getConfig(); setConfig(q);
       const t=endEffector.getWorldPosition(new THREE.Vector3()); setConfig(saved); return t; }
@@ -589,7 +1169,7 @@
       setConfig(saved); return null;
     }
     function planAndExecute(){
-      IK.enabled=false; ikBox.checked=false; CART.active=false; TRAJ.active=false; WAY.queue.length=0;
+      IK.enabled=false; CART.active=false; TRAJ.active=false; WAY.queue.length=0;
       clearFeedForward(); clearPlanVisuals();
       const goalPos=target.getWorldPosition(new THREE.Vector3());
       const qStart=getConfig();
@@ -649,406 +1229,538 @@
     const plotJoint={index:1}; const BUF=400;
     const hist=joints.map(()=>({act:new Array(BUF).fill(null),tgt:new Array(BUF).fill(null)}));
 
-    // ---- RIGHT DOCK: chart + metrics (collapsible, resizable) ----
-    const PLOT_SIZE={ w:Math.min(460, Math.round(innerWidth*0.42)), h:200 };
-    const rightWrap=document.createElement("div");
-    rightWrap.style.cssText="position:fixed;top:12px;right:12px;z-index:10;display:flex;flex-direction:column;"+
-      "max-height:calc(100vh - 24px);background:rgba(10,13,19,0.92);border:1px solid rgba(231,236,243,0.16);"+
-      "border-radius:10px;font-family:monospace;color:#E7ECF3;";
-    document.body.appendChild(rightWrap);
 
-    const rightHead=document.createElement("button");
-    rightHead.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:16px;"+
-      "padding:8px 14px;background:transparent;border:none;color:#93A2B4;font-family:monospace;"+
-      "font-size:12px;cursor:pointer;text-align:left;";
-    rightHead.innerHTML="<span>CHART & METRICS</span><span id='right-chev'>▾</span>";
-    rightWrap.appendChild(rightHead);
+    // =====================================================================================
+    // ---- INTERFACE ----
+    // Everything below reads and writes the engine's state objects (IK, PID, DYN, GRAV, TRAJ,
+    // CART, PLAN, COLL, TRAIL); the engine itself is unchanged.
+    // =====================================================================================
+    const $ = (id) => document.getElementById(id);
+    const R2D = THREE.MathUtils.radToDeg, D2R = THREE.MathUtils.degToRad;
+    const SHORT = ["BASE", "SHLD", "ELBW", "WRST", "GRIP"];
+    const NICE = ["Base", "Shoulder", "Elbow", "Wrist", "Gripper"];
+    const SUB = ["yaw", "pitch", "pitch", "pitch", "roll"];
+    const CTL_NAME = { pid:"PID only", pidg:"PID + gravity", ct:"Computed torque" };
+    const CTL_PILL = { pid:"PID", pidg:"PID + G", ct:"COMPUTED τ" };
+    const fmtDeg = (v) => ((v < -0.05 ? "−" : "") + Math.abs(v).toFixed(1)).padStart(6, "\u2007") + "°";
+    const busy = () => IK.enabled || TRAJ.active || CART.active || WAY.queue.length > 0;
+    const VIEW = { ghost:false, caps:false, frames:false };
 
-    const rightBody=document.createElement("div");
-    rightBody.style.cssText="overflow:auto;border-top:1px solid rgba(231,236,243,0.12);";
-    rightWrap.appendChild(rightBody);
-
-    const plot=document.createElement("canvas");
-    plot.style.display="block";
-    rightBody.appendChild(plot); const ctx=plot.getContext("2d");
-    function sizePlot(){
-      const dpr=devicePixelRatio||1;
-      plot.width=Math.round(PLOT_SIZE.w*dpr); plot.height=Math.round(PLOT_SIZE.h*dpr);
-      plot.style.width=PLOT_SIZE.w+"px"; plot.style.height=PLOT_SIZE.h+"px";
-      rightBody.style.width=PLOT_SIZE.w+"px";
+    // segmented controls
+    function seg(el, get, set){
+      el.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; set(b.dataset.v); refresh(); });
+      return () => el.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.v === get())));
     }
-    sizePlot();
+    // sliders bound to an engine object
+    const ranges = [];
+    function range(id, obj, key, fmt, after){
+      const el = $(id), out = $(id + "O");
+      el.value = obj[key];
+      el.addEventListener("input", () => { obj[key] = +el.value; if (after) after(); refresh(); });
+      ranges.push(() => { if (document.activeElement !== el) el.value = obj[key]; if (out) out.textContent = fmt(obj[key]); });
+    }
+    function toggle(id, get, set){
+      const el = $(id);
+      el.addEventListener("change", () => { set(el.checked); refresh(); });
+      ranges.push(() => { el.checked = !!get(); });
+    }
 
-    const grip=document.createElement("div");
-    grip.title="drag to resize";
-    grip.style.cssText="position:absolute;left:0;bottom:0;width:16px;height:16px;cursor:nesw-resize;"+
-      "border-left:2px solid #4FB8FF;border-bottom:2px solid #4FB8FF;border-bottom-left-radius:10px;opacity:0.75;";
-    rightWrap.appendChild(grip);
-    grip.addEventListener("pointerdown",(e)=>{
-      e.preventDefault(); grip.setPointerCapture(e.pointerId);
-      const sx=e.clientX, sy=e.clientY, sw=PLOT_SIZE.w, sh=PLOT_SIZE.h;
-      const move=(ev)=>{
-        PLOT_SIZE.w=Math.max(220, Math.min(innerWidth-40, sw-(ev.clientX-sx)));
-        PLOT_SIZE.h=Math.max(90,  Math.min(innerHeight*0.7, sh+(ev.clientY-sy)));
-        sizePlot();
-      };
-      const up=()=>{ grip.removeEventListener("pointermove",move); grip.removeEventListener("pointerup",up); };
-      grip.addEventListener("pointermove",move); grip.addEventListener("pointerup",up);
+    // ---- mode: Tour / Explore ----
+    let MODE = "tour";
+    const segMode = seg($("modeSeg"), () => MODE, (v) => setMode(v));
+    function setMode(v){
+      MODE = v;
+      $("tourPane").hidden = v !== "tour"; $("explorePane").hidden = v !== "explore";
+      $("narr").hidden = v !== "tour" || TOUR.demo < 0;
+      if (v === "explore") ANN.length = 0; else enterStep(TOUR.demo < 0 ? 0 : TOUR.demo, TOUR.demo < 0 ? 0 : TOUR.step, true);
+    }
+
+    // help
+    $("helpBtn").onclick = () => { const o = $("helpCard").classList.toggle("open"); $("helpBtn").setAttribute("aria-expanded", String(o)); };
+    document.addEventListener("click", (e) => { if (!e.target.closest("#helpCard,#helpBtn")) { $("helpCard").classList.remove("open"); $("helpBtn").setAttribute("aria-expanded", "false"); } });
+
+    // explore rows
+    document.querySelectorAll(".row > button").forEach(b => b.addEventListener("click", () => {
+      const r = b.parentElement, o = r.classList.toggle("open"); b.setAttribute("aria-expanded", String(o));
+    }));
+
+    // ---- 01 Move the arm ----
+    toggle("ik", () => IK.enabled, (v) => { if (v){ stopMotion(); IK.enabled = true; } else IK.enabled = false; });
+    const segSolver = seg($("solverSeg"), () => IK.method, (v) => IK.method = v);
+    $("jointRows").innerHTML = joints.map((j, i) => `
+      <div class="jrow" data-i="${i}"><span class="j">J${i + 1}</span><span class="nm">${NICE[i]} <span style="color:var(--ink3)">${SUB[i]}</span></span><output id="jo${i}"></output>
+      <span></span><input type="range" id="js${i}" min="${j.userData.min}" max="${j.userData.max}" step="0.5" aria-label="${NICE[i]} command"><span></span></div>`).join("");
+    joints.forEach((j, i) => {
+      const sl = $("js" + i);
+      sl.addEventListener("input", () => { if (busy()) return; j.userData.target = D2R(+sl.value); plotJoint.index = i; });
     });
+    $("cartBtn").onclick = () => { if (CART.active){ CART.active = false; } else { stopMotion(); startCartesian(); } refresh(); };
+    $("trailClr").onclick = () => { clearTrail(); clearOldTrail(); };
+    toggle("trailOn", () => TRAIL.on, (v) => TRAIL.on = v);
+    range("cartSpeed", CART, "speed", (v) => (v * 1000).toFixed(0) + " mm/s");
 
-    rightHead.onclick=()=>{
-      const hid=rightBody.style.display==="none";
-      rightBody.style.display=hid?"":"none"; grip.style.display=hid?"":"none";
-      document.getElementById("right-chev").textContent=hid?"▾":"▸";
+    // ---- 02 Controller ----
+    const segCtl = seg($("ctlSeg"), () => DYN.mode, (v) => { DYN.mode = v; joints.forEach(j => j.userData.integ = 0); });
+    range("kp", PID, "kp", (v) => v.toFixed(0));
+    range("ki", PID, "ki", (v) => v.toFixed(0), () => joints.forEach(j => j.userData.integ = 0));
+    range("kd", PID, "kd", (v) => v.toFixed(1));
+    range("grav", GRAV, "scale", (v) => v.toFixed(2) + " g");
+
+    // ---- 03 Paths ----
+    $("capA").onclick = () => { poseA = curActualDeg(); refresh(); };
+    $("capB").onclick = () => { poseB = curActualDeg(); refresh(); };
+    $("playAB").onclick = () => {
+      if (TRAJ.active && !WAY.queue.length){ TRAJ.active = false; clearFeedForward(); refresh(); return; }
+      if (!poseA || !poseB){ $("pathNote").textContent = "Capture A and B first."; return; }
+      stopMotion(); TRAJ.goingTo = "B"; startLeg(poseB); refresh();
     };
+    toggle("loop", () => TRAJ.loop, (v) => TRAJ.loop = v);
+    range("vmax", TRAJ, "vmax", (v) => v.toFixed(0) + " °/s");
+    range("smooth", TRAJ, "a", (v) => v.toFixed(2));
 
-    function pushSample(){ joints.forEach((j,i)=>{ const s=j.userData,h=hist[i];
-      h.act.push(THREE.MathUtils.radToDeg(j.rotation[s.axis])); h.act.shift();
-      h.tgt.push(THREE.MathUtils.radToDeg(s.target)); h.tgt.shift(); }); }
-    function drawPlot(){
-      const i=plotJoint.index,s=joints[i].userData,h=hist[i],m=MET[i];
-      const W=PLOT_SIZE.w,H=PLOT_SIZE.h,pad=24;
-      ctx.setTransform(devicePixelRatio,0,0,devicePixelRatio,0,0);
-      ctx.clearRect(0,0,W,H);
-      const y=(deg)=>(H-pad)-(deg-s.min)/(s.max-s.min)*(H-2*pad);
-      const x=(k)=>pad+k/(BUF-1)*(W-pad-8);
-      ctx.strokeStyle="rgba(231,236,243,0.12)"; ctx.lineWidth=1;
-      ctx.beginPath(); ctx.moveTo(pad,y(0)); ctx.lineTo(W-8,y(0)); ctx.stroke();
+    // ---- 04 Motion planning ----
+    function addBoxAt(pos, size){
+      const m = addObstacle(pos, size); drag.getObjects().push(m); return m;
+    }
+    function clearBoxes(){
+      const objs = drag.getObjects();
+      OBSTACLES.forEach(o => { const i = objs.indexOf(o); if (i >= 0) objs.splice(i, 1); });
+      clearObstacles(); clearPlanVisuals(); PLAN.status = "idle";
+    }
+    $("addBox").onclick = () => {
+      const a = Math.random() * Math.PI * 2, r = 0.12 + Math.random() * 0.10;
+      addBoxAt(new THREE.Vector3(Math.cos(a) * r, 0.035, Math.sin(a) * r), new THREE.Vector3(0.07, 0.07, 0.07));
+      PLAN.status = "box added: drag it into place"; refresh();
+    };
+    $("clrBox").onclick = () => { clearBoxes(); refresh(); };
+    $("planBtn").onclick = () => { stopMotion(); planAndExecute(); refresh(); };
+    toggle("treeOn", () => PLAN.showTree, (v) => { PLAN.showTree = v; treeLines.visible = v; });
+    range("rrtStep", PLAN, "stepSize", (v) => v.toFixed(2) + " rad");
+    range("bias", PLAN, "goalBias", (v) => v.toFixed(2));
 
-      const step=m.finalTgt-m.startAct;
-      if(m.lastChange>=0 && Math.abs(step)>=0.5){
-        const band=Math.max(0.02*Math.abs(step),0.5);
-        ctx.strokeStyle="rgba(255,77,109,0.35)"; ctx.setLineDash([4,4]);
-        [m.finalTgt+band, m.finalTgt-band].forEach(v=>{
-          ctx.beginPath(); ctx.moveTo(pad,y(v)); ctx.lineTo(W-8,y(v)); ctx.stroke(); });
-        ctx.setLineDash([]);
+    // ---- 05 Advanced ----
+    range("lambda", IKJ, "lambda", (v) => v.toFixed(3));
+    toggle("block", () => COLL.block, (v) => COLL.block = v);
+    toggle("ghostOn", () => VIEW.ghost, (v) => VIEW.ghost = v);
+    toggle("capsOn", () => VIEW.caps, (v) => { VIEW.caps = v; arm.showCapsules(v); });
+    toggle("framesOn", () => VIEW.frames, (v) => { VIEW.frames = v; frames.forEach(f => f.visible = v); });
+
+    // ---- chart joint picker ----
+    $("plotSeg").innerHTML = SHORT.map((s, i) => `<button type="button" data-v="${i}">${s}</button>`).join("");
+    const segPlot = seg($("plotSeg"), () => String(plotJoint.index), (v) => plotJoint.index = +v);
+
+    // ---- shared helpers for Explore and the tour ----
+    function stopMotion(){
+      IK.enabled = false; CART.active = false; TRAJ.active = false; TRAJ.loop = false; WAY.queue.length = 0;
+      clearFeedForward(); guideLine.visible = false;
+    }
+    // jump the arm to a pose (degrees) and hold it there, with no transient
+    function placeArm(deg){
+      stopMotion();
+      joints.forEach((j, i) => { const s = j.userData; j.rotation[s.axis] = D2R(deg[i]); s.target = D2R(deg[i]); s.vel = 0; s.integ = 0; });
+      scene.updateMatrixWorld(true);
+      MET.forEach((m, i) => Object.assign(m, { lastTgt:deg[i], idle:true, finalTgt:deg[i], startAct:deg[i], lastChange:-1, res:null }));
+      hist.forEach((h, i) => { h.act.fill(deg[i]); h.tgt.fill(deg[i]); });
+    }
+    function commandPose(deg){ joints.forEach((j, i) => j.userData.target = D2R(deg[i])); }
+    // camera glide: each demo frames its own scene; any drag by the person cancels it
+    const CAM = { fly:false, pos:new THREE.Vector3(), tgt:new THREE.Vector3() };
+    const CAM_HOME = [[0.50, 0.30, 0.60], [0.03, 0.075, 0]];
+    function flyTo([p, t] = CAM_HOME){ CAM.pos.set(...p); CAM.tgt.set(...t); CAM.fly = true; }
+    controls.addEventListener("start", () => { CAM.fly = false; });
+    function setController(mode, kp = 120, ki = 0, kd = 8){ DYN.mode = mode; PID.kp = kp; PID.ki = ki; PID.kd = kd; joints.forEach(j => j.userData.integ = 0); }
+    const READY = [35, -20, -70, -55, 0];
+    function showTarget(on){ target.visible = dropLine.visible = floorMark.visible = on; }
+    function resetScene(){
+      clearBoxes(); clearTrail(); clearOldTrail();
+      setController("ct"); GRAV.scale = 1; IK.method = "dls"; IKJ.lambda = 0.03; COLL.block = true;
+      TRAJ.vmax = 60; TRAJ.a = 0.3; CART.speed = 0.08; PLAN.stepSize = 0.25; PLAN.goalBias = 0.1;
+      poseA = poseB = null; PLAN.status = "idle";
+      placeArm(READY); target.position.set(0.12, 0.10, 0.16); showTarget(true); VIEW.ghost = false; plotJoint.index = 1; flyTo();
+    }
+    $("resetBtn").onclick = () => { resetScene(); if (MODE === "tour") enterStep(TOUR.demo < 0 ? 0 : TOUR.demo, 0); refresh(); };
+
+    // a dim copy of the last tip trail, for side-by-side comparisons in the tour
+    const oldTrailGeo = new THREE.BufferGeometry();
+    const oldTrail = new THREE.Line(oldTrailGeo, new THREE.LineDashedMaterial({ color:0xA9C4E0, dashSize:0.004, gapSize:0.003, transparent:true, opacity:0.7 }));
+    oldTrail.frustumCulled = false; scene.add(oldTrail);
+    function keepOldTrail(){
+      oldTrailGeo.setAttribute("position", new THREE.BufferAttribute(trailPos.slice(0, trailCount * 3), 3));
+      oldTrail.computeLineDistances(); oldTrail.visible = true;
+    }
+    function clearOldTrail(){ oldTrail.visible = false; }
+
+    // =====================================================================================
+    // ---- ANNOTATIONS: technical-drawing labels with leader lines, anchored to 3D points ----
+    // =====================================================================================
+    const ANN = [];   // { at: () => Vector3, lines: () => [[text, tone]], dx, dy }
+    const annSvg = $("ann"), _ap = new THREE.Vector3();
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c]));
+    function drawAnnotations(){
+      const w = view.clientWidth, h = view.clientHeight; let out = "";
+      for (const a of ANN){
+        _ap.copy(a.at()).project(camera);
+        if (_ap.z > 1) continue;
+        const x = (_ap.x + 1) / 2 * w, y = (1 - _ap.y) / 2 * h;
+        const lines = a.lines(); if (!lines) continue;
+        const tw = Math.max(...lines.map(([t]) => t.length)) * 6.9 + 8;
+        let dx = a.dx;
+        if (dx < 0 && x + dx - tw < 8) dx = -dx; else if (dx >= 0 && x + dx + tw > w - 8) dx = -dx;
+        const ex = x + dx, ey = Math.max(18 + lines.length * 15, y + a.dy), right = dx >= 0;
+        const sx = right ? ex + tw : ex - tw;
+        out += `<polyline points="${x},${y} ${ex},${ey} ${sx},${ey}" fill="none" stroke="rgba(8,16,26,.55)" stroke-width="3"/>`
+             + `<polyline points="${x},${y} ${ex},${ey} ${sx},${ey}" fill="none" stroke="rgba(234,241,248,.75)" stroke-width="1"/>`
+             + `<circle cx="${x}" cy="${y}" r="2.5" fill="#EAF1F8"/>`;
+        lines.forEach(([t, tone], k) => {
+          const fill = tone === "fault" ? "#FF8A7D" : tone === "signal" ? "#FFB020" : k === 0 ? "#A9BACD" : "#EAF1F8";
+          out += `<text x="${right ? ex + 4 : ex - 4}" y="${ey - 6 - (lines.length - 1 - k) * 15}" text-anchor="${right ? "start" : "end"}" fill="${fill}">${esc(t)}</text>`;
+        });
       }
+      annSvg.innerHTML = out;
+    }
+    const wp = (o) => () => o.getWorldPosition(new THREE.Vector3());
+    const pins = [0.03, -0.03].map(z => { const o = new THREE.Object3D(); o.position.set(0, 0.06, z); joints[0].add(o); return o; });
+    const shoulderPin = { getWorldPosition: (v) => { const a = pins[0].getWorldPosition(new THREE.Vector3()), b = pins[1].getWorldPosition(new THREE.Vector3());
+      return v.copy(a.distanceTo(camera.position) < b.distanceTo(camera.position) ? a : b); } };   // the face toward the camera
+    const tipErrMm = () => endEffector.getWorldPosition(new THREE.Vector3()).distanceTo(target.getWorldPosition(new THREE.Vector3())) * 1000;
+    const steadyErr = (i) => Math.abs(R2D(joints[i].userData.target - joints[i].rotation[joints[i].userData.axis]));
 
-      ctx.strokeStyle="#FF4D6D"; ctx.lineWidth=1; ctx.beginPath(); let st=false;
-      h.tgt.forEach((v,k)=>{ if(v==null)return; const px=x(k),py=y(v);
-        st?ctx.lineTo(px,py):(ctx.moveTo(px,py),st=true); }); ctx.stroke();
-      ctx.strokeStyle="#4ED6A0"; ctx.lineWidth=1.5; ctx.beginPath(); st=false;
-      h.act.forEach((v,k)=>{ if(v==null)return; const px=x(k),py=y(v);
-        st?ctx.lineTo(px,py):(ctx.moveTo(px,py),st=true); }); ctx.stroke();
-      ctx.fillStyle="#93A2B4"; ctx.font="11px monospace";
-      ctx.fillText(`${s.name}  (target ─ red, actual ─ green, ±2% band ┄)`,pad,14);
-      ctx.fillText(`${s.max}°`,2,y(s.max)+4); ctx.fillText(`${s.min}°`,2,y(s.min)+4);
+    // =====================================================================================
+    // ---- GUIDED TOUR ----
+    // Each step: enter() sets the scene up, head/text explain it (functions, so numbers stay live),
+    // go = the primary action, ann = the labels drawn in the viewport.
+    // =====================================================================================
+    const TOUR = { demo:-1, step:0, done:new Set() };
+    let tourMark = 0;   // a value a step can wait on
+    const GRAV_POSE = [-40, 30, 45, 30, 0];
+    const PLAN_START = [-70, 65, -55, -10, 0], PLAN_GOAL = [70, 65, -55, -10, 0];
+    const tipOf = (deg) => { const s = getConfig(); setConfig(deg.map(D2R)); const p = endEffector.getWorldPosition(new THREE.Vector3()); setConfig(s); return p; };
+    const zeta = () => PID.kd / (2 * Math.sqrt(Math.max(PID.kp, 1e-6)));
+    const DEMOS = [
+      { title:"Point and reach", sub:"Inverse kinematics", steps:[
+        { head:() => "The amber ball is a goal for the gripper.", text:() => "You can drag it anywhere. Right now the arm ignores it: each joint just holds its angle.",
+          enter(){ resetScene(); },
+          ann:[{ at:wp(target), dx:46, dy:-40, lines:() => [["TARGET", ""], ["DRAG ME", "signal"]] }],
+          go:{ label:"Follow the ball →", run(){ IK.enabled = true; next(); } } },
+        { head:() => "Now the arm works out its own joint angles.", text:() => `Inverse kinematics turns a point in space into five joint angles, many times a second. Drag the ball and the arm follows. Tip to ball: ${tipErrMm().toFixed(1)} mm.`,
+          enter(){ IK.enabled = true; },
+          ann:[{ at:wp(endEffector), dx:-60, dy:-50, lines:() => [["TIP TO TARGET", ""], [`${tipErrMm().toFixed(1)} MM`, ""]] }],
+          go:{ label:"Put it out of reach →", run(){ next(); } } },
+        { head:() => "Past 290 mm, it can only point.", text:() => `Stretched out, the arm is near a singular pose: the measure w = √det(JJᵀ) falls toward zero (now ${manipulability().toExponential(1)}), and small moves of the tip would need huge joint moves. The damped solver keeps it calm.`,
+          enter(){ IK.enabled = true; target.position.set(0.163, 0.313, 0.136); flyTo([[0.66, 0.42, 0.78], [0.06, 0.16, 0]]); },
+          ann:[{ at:wp(target), dx:-70, dy:-30, lines:() => [["OUT OF REACH", "fault"], [`${tipErrMm().toFixed(0)} MM SHORT`, ""]] }],
+          go:{ label:"Next demo →", run(){ nextDemo(); } } },
+      ]},
+      { title:"Straight line vs joint motion", sub:"Jacobian control of the tip", steps:[
+        { head:() => "Two ways to get from here to the ball.", text:() => "First, the simple way: work out the final joint angles, then turn every joint there at once.",
+          enter(){ resetScene(); target.position.set(0.03, 0.12, 0.2); TRAIL.on = true; clearTrail(); clearOldTrail(); },
+          ann:[{ at:wp(target), dx:50, dy:-36, lines:() => [["GOAL", ""]] }],
+          go:{ label:"Move each joint →", run(){
+            const q = goalConfigFor(target.getWorldPosition(new THREE.Vector3()));
+            if (!q) return;
+            clearTrail(); poseA = curActualDeg(); poseB = q.map(R2D); TRAJ.goingTo = "B"; startLeg(poseB); next(); } } },
+        { head:() => TRAJ.active ? "Each joint turns at its own steady rate…" : "The tip swung along a curve.", text:() => "Joint motion is fast and simple, but nobody planned the path between the two poses, so the tip arcs through space.",
+          ann:[{ at:wp(endEffector), dx:-60, dy:-60, lines:() => [["JOINT MOTION", ""], ["CURVED TIP PATH", ""]] }],
+          go:{ label:"Now in a straight line →", run(){
+            keepOldTrail(); placeArm(READY); clearTrail(); startCartesian(); next(); } } },
+        { head:() => CART.active ? "The Jacobian is solved every frame…" : "Same start, same end, a straight path.", text:() => "The goal point slides along the dashed line and the arm solves IK to it every frame. Robots work this way for welding, gluing, and anything else where the path matters. The dotted curve is the joint move, for comparison.",
+          ann:[{ at:wp(endEffector), dx:-60, dy:-60, lines:() => [["CARTESIAN", ""], ["STRAIGHT TIP PATH", ""]] }],
+          go:{ label:"Next demo →", run(){ nextDemo(); } } },
+      ]},
+      { title:"Why gravity matters", sub:"Dynamics and control", steps:[
+        { head:() => "Two controllers hold the same pose. One knows about gravity; one doesn't.", text:() => "The faint copy of the arm is the pose it is told to hold. Computed torque is holding it now, so the arm sits right on the copy. Next, a controller that knows nothing about gravity.",
+          enter(){ resetScene(); placeArm(GRAV_POSE); setController("ct", 300, 0, 30); VIEW.ghost = true; plotJoint.index = 1; showTarget(false); flyTo([[0.5, 0.38, -0.84], [-0.09, 0.1, -0.08]]); },
+          ann:[{ at:wp(shoulderPin), dx:-70, dy:-80, lines:() => [["GRAVITY LOAD", ""], [`SHOULDER ${Math.abs(DYN_STATE.G[1] * 1000).toFixed(0)} mN·m`, ""]] }],
+          go:{ label:"Switch to PID only →", run(){ setController("pid", 300, 0, 30); next(); } } },
+        { head:() => `Gravity is pulling the arm down. This controller doesn't account for it, so the arm settles ${steadyErr(1).toFixed(1)}° below where it was told to go.`,
+          text:() => "The trace on the right shows the same gap over time. More Kp would shrink it, but never to zero, and too much makes the arm ring.",
+          enter(){ setController("pid", 300, 0, 30); VIEW.ghost = true; plotJoint.index = 1; },
+          ann:[{ at:wp(shoulderPin), dx:-70, dy:-80, lines:() => [["GRAVITY LOAD", ""], [`SHOULDER ${Math.abs(DYN_STATE.G[1] * 1000).toFixed(0)} mN·m`, ""]] },
+               { at:wp(endEffector), dx:-30, dy:-110, lines:() => [[`Δ ${steadyErr(1).toFixed(1)}° BELOW COMMAND`, "fault"], ["STEADY-STATE ERROR", ""]] }],
+          go:{ label:"Switch to computed torque →", run(){ setController("ct", 300, 0, 30); next(); } } },
+        { head:() => `Computed torque cancels gravity before it acts. The error is now ${steadyErr(1).toFixed(2)}°.`,
+          text:() => "It uses the arm's full dynamics model, M(q)q̈ + C(q,q̇)q̇ + G(q) = τ, to work out the exact torque each joint needs, including the part that holds the arm up.",
+          enter(){ setController("ct", 300, 0, 30); VIEW.ghost = true; plotJoint.index = 1; },
+          ann:[{ at:wp(endEffector), dx:-30, dy:-110, lines:() => [[`Δ ${steadyErr(1).toFixed(2)}°`, ""], ["STEADY-STATE ERROR", ""]] }],
+          go:{ label:"Next demo →", run(){ VIEW.ghost = false; nextDemo(); } } },
+      ]},
+      { title:"Tune a controller", sub:"Overshoot and damping", steps:[
+        { head:() => "Light damping: the shoulder overshoots and rings.", text:() => `Kp sets how hard a joint pulls toward its target; Kd resists speed, like a shock absorber. Their balance is the damping ratio ζ = Kd / 2√Kp, now ${zeta().toFixed(2)}.`,
+          enter(){ resetScene(); placeArm([40, -10, -70, -20, 0]); setController("pidg", 120, 0, 3); plotJoint.index = 1; showTarget(false); flyTo([[0.58, 0.36, 0.7], [0.04, 0.1, 0]]); },
+          ann:[{ at:wp(joints[2]), dx:60, dy:-50, lines:() => [["OVERSHOOT", ""], [MET[1].res ? `${MET[1].res.overshoot.toFixed(0)}%` : "STEP TO MEASURE", MET[1].res && MET[1].res.overshoot > 20 ? "fault" : ""]] }],
+          alt:{ label:"Step again", run(){ stepShoulder(); }, show:() => tourMark > 0 },
+          go:{ label:"Step the shoulder", run(){ stepShoulder(); }, then:{ label:"Add damping →", run(){ next(); } } } },
+        { head:() => "Critical damping: fast, with no overshoot.", text:() => `At ζ = 1 (Kd = 2√Kp ≈ ${(2 * Math.sqrt(PID.kp)).toFixed(0)}) the joint arrives as fast as it can without passing the target. ζ now ${zeta().toFixed(2)}.`,
+          enter(){ setController("pidg", 120, 0, 22); plotJoint.index = 1; tourMark = 0; },
+          ann:[{ at:wp(joints[2]), dx:60, dy:-50, lines:() => [["SETTLING ±2%", ""], [MET[1].res && MET[1].res.settle != null ? `${MET[1].res.settle.toFixed(2)} S` : "STEP TO MEASURE", ""]] }],
+          alt:{ label:"Step again", run(){ stepShoulder(); }, show:() => tourMark > 0 },
+          go:{ label:"Step the shoulder", run(){ stepShoulder(); }, then:{ label:"Too much damping →", run(){ next(); } } } },
+        { head:() => "Heavy damping: no overshoot, but slow.", text:() => `At ζ = ${zeta().toFixed(1)} the joint creeps in. Compare the rise time with the last step. Real tuning trades speed against overshoot like this.`,
+          enter(){ setController("pidg", 120, 0, 50); plotJoint.index = 1; tourMark = 0; },
+          ann:[{ at:wp(joints[2]), dx:60, dy:-50, lines:() => [["RISE 10–90%", ""], [MET[1].res && MET[1].res.rise != null ? `${MET[1].res.rise.toFixed(2)} S` : "STEP TO MEASURE", ""]] }],
+          alt:{ label:"Step again", run(){ stepShoulder(); }, show:() => tourMark > 0 },
+          go:{ label:"Step the shoulder", run(){ stepShoulder(); }, then:{ label:"Next demo →", run(){ setController("ct"); nextDemo(); } } } },
+      ]},
+      { title:"Plan around an obstacle", sub:"RRT motion planning", steps:[
+        { head:() => "A pillar stands between the gripper and the ball.", text:() => "Swinging straight there would hit it, and it's too tall to reach over. The planner has to find a route through joint space that touches nothing.",
+          enter(){ resetScene(); placeArm(PLAN_START); { const m = tipOf(PLAN_START.map((v, i) => (v + PLAN_GOAL[i]) / 2)); addBoxAt(new THREE.Vector3(m.x, 0.18, m.z), new THREE.Vector3(0.06, 0.36, 0.10)); }
+                   target.position.copy(tipOf(PLAN_GOAL)); PLAN.showTree = true; treeLines.visible = true; flyTo([[0.62, 0.44, 0.8], [0, 0.13, 0]]); },
+          ann:[{ at:() => OBSTACLES[0] ? OBSTACLES[0].position.clone().add(new THREE.Vector3(0, 0.1, 0)) : new THREE.Vector3(), dx:50, dy:-40, lines:() => [["OBSTACLE", ""], ["PILLAR · 360 MM", ""]] }],
+          go:{ label:"Plan a path →", run(){ planAndExecute(); next(); } } },
+        { head:() => PLAN.status.startsWith("solved") ? `Found a route in ${PLAN.lastMs.toFixed(0)} ms.` : `The planner says: ${PLAN.status}.`,
+          text:() => `RRT grew a tree of ${PLAN.lastNodes} collision-free poses (the faint lines trace where the tip would be), then shortcut the route to ${PLAN.lastWaypoints} waypoints (the bright line). Drag the box or the ball and plan again.`,
+          ann:[],
+          alt:{ label:"Plan again", run(){ stopMotion(); planAndExecute(); } },
+          go:{ label:"Finish the tour", run(){ TOUR.done.add(4); setMode("explore"); refresh(); } } },
+      ]},
+    ];
+    function stepShoulder(){
+      const s = joints[1].userData, now = R2D(s.target);
+      s.target = D2R(now > 10 ? -10 : 30); plotJoint.index = 1; tourMark++;
+    }
+    function enterStep(d, s, keep){
+      TOUR.demo = d; TOUR.step = s; if (!keep) tourMark = 0;
+      const st = DEMOS[d].steps[s];
+      if (!keep && st.enter) st.enter();
+      ANN.length = 0; (st.ann || []).forEach(a => ANN.push(a));
+      $("narr").hidden = MODE !== "tour";
+      renderTour(); refresh();
+    }
+    function next(){ const d = DEMOS[TOUR.demo]; if (TOUR.step + 1 < d.steps.length) enterStep(TOUR.demo, TOUR.step + 1); }
+    function nextDemo(){ TOUR.done.add(TOUR.demo); if (TOUR.demo + 1 < DEMOS.length) enterStep(TOUR.demo + 1, 0); else setMode("explore"); }
+    $("narrBack").onclick = () => { if (TOUR.step > 0) enterStep(TOUR.demo, TOUR.step - 1); else if (TOUR.demo > 0) enterStep(TOUR.demo - 1, 0); };
+    $("narrAlt").onclick = () => { const a = DEMOS[TOUR.demo].steps[TOUR.step].alt; if (a) a.run(); refresh(); };
+    $("narrGo").onclick = () => {
+      const g = DEMOS[TOUR.demo].steps[TOUR.step].go;
+      if (g.then && tourMark > 0) g.then.run(); else g.run();
+      renderTour(); refresh();
+    };
+    function renderTour(){
+      $("demoList").innerHTML = DEMOS.map((d, i) => {
+        const on = i === TOUR.demo, st = on ? TOUR.step : -1;
+        return `<li class="demo${on ? " on" : ""}${TOUR.done.has(i) && !on ? " done" : ""}"><button type="button" data-d="${i}" aria-current="${on ? "step" : "false"}">
+          <span class="num">${TOUR.done.has(i) && !on ? "✓" : i + 1}</span><span><span class="t">${d.title}</span><span class="s">${d.sub}</span></span></button>
+          <div class="steps"><div class="bars">${d.steps.map((_, k) => `<i class="${k < st ? "done" : k === st ? "on" : ""}"></i>`).join("")}</div>
+          <span class="lbl">Step ${st + 1} of ${d.steps.length}</span></div></li>`;
+      }).join("");
+    }
+    $("demoList").addEventListener("click", (e) => { const b = e.target.closest("button[data-d]"); if (b) enterStep(+b.dataset.d, 0); });
+    function updateNarration(){
+      if (TOUR.demo < 0 || MODE !== "tour") return;
+      const d = DEMOS[TOUR.demo], st = d.steps[TOUR.step];
+      $("narrDemo").textContent = `${String(TOUR.demo + 1).padStart(2, "0")} · ${d.title}`;
+      $("narrStep").textContent = `Step ${TOUR.step + 1} / ${d.steps.length}`;
+      $("narrHead").textContent = st.head(); $("narrText").textContent = st.text();
+      $("narrGo").textContent = st.go.then && tourMark > 0 ? st.go.then.label : st.go.label;
+      const alt = st.alt; $("narrAlt").hidden = !alt || (alt.show && !alt.show()); if (alt) $("narrAlt").textContent = alt.label;
+      $("narrBack").disabled = TOUR.demo === 0 && TOUR.step === 0;
+      $("narrBack").style.visibility = $("narrBack").disabled ? "hidden" : "visible";
     }
 
-    // ---- METRICS PANEL (under the plot) ----
-    const metBox=document.createElement("div");
-    metBox.style.cssText="box-sizing:border-box;padding:10px 14px 16px;border-top:1px solid rgba(231,236,243,0.12);"+
-      "font-family:monospace;font-size:12px;color:#E7ECF3;";
-    rightBody.appendChild(metBox);
+    // =====================================================================================
+    // ---- INSTRUMENT PANEL: chart, tiles, state ----
+    // =====================================================================================
+    const chart = $("chart"), cx = chart.getContext("2d");
+    const sizeChart = () => { const r = chart.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+      chart.width = Math.max(1, Math.round(r.width * dpr)); chart.height = Math.max(1, Math.round(r.height * dpr)); };
+    const roChart = new ResizeObserver(sizeChart); roChart.observe(chart);
+    $("winLbl").textContent = (BUF * PHYS_DT * SAMPLE_EVERY).toFixed(1) + " s window";
+    function drawPlot(){
+      const i = plotJoint.index, h = hist[i], m = MET[i], dpr = devicePixelRatio || 1;
+      const W = chart.width / dpr, H = chart.height / dpr;
+      cx.setTransform(dpr, 0, 0, dpr, 0, 0); cx.clearRect(0, 0, W, H);
+      const L = 36, Rr = 8, T = 10, B = 20;
+      let lo = Infinity, hi = -Infinity;
+      for (let k = 0; k < BUF; k++){ for (const v of [h.act[k], h.tgt[k]]) if (v != null){ lo = Math.min(lo, v); hi = Math.max(hi, v); } }
+      if (!isFinite(lo)){ lo = -10; hi = 10; }
+      const mid = (lo + hi) / 2, span = Math.max(8, (hi - lo) * 1.3);
+      lo = mid - span / 2; hi = mid + span / 2;
+      const y = (v) => T + (hi - v) / (hi - lo) * (H - T - B), x = (k) => L + k / (BUF - 1) * (W - L - Rr);
+      // graticule
+      cx.strokeStyle = "rgba(200,224,255,0.08)"; cx.lineWidth = 1; cx.beginPath();
+      for (let g = 0; g <= 5; g++){ const gx = Math.round(L + g / 5 * (W - L - Rr)) + 0.5; cx.moveTo(gx, T); cx.lineTo(gx, H - B); }
+      for (let g = 0; g <= 4; g++){ const gy = Math.round(T + g / 4 * (H - T - B)) + 0.5; cx.moveTo(L, gy); cx.lineTo(W - Rr, gy); }
+      cx.stroke();
+      // ±2% band around the final command of the last step
+      const step = m.finalTgt - m.startAct;
+      if (m.lastChange >= 0 && Math.abs(step) >= 0.5){
+        const band = Math.max(0.02 * Math.abs(step), 0.5);
+        cx.fillStyle = "rgba(200,224,255,0.10)";
+        cx.fillRect(L, y(m.finalTgt + band), W - L - Rr, Math.max(1, y(m.finalTgt - band) - y(m.finalTgt + band)));
+      }
+      const line = (arr, style, width, dash) => {
+        cx.strokeStyle = style; cx.lineWidth = width; cx.setLineDash(dash); cx.beginPath(); let st = false;
+        arr.forEach((v, k) => { if (v == null) return; const px = x(k), py = y(v); st ? cx.lineTo(px, py) : (cx.moveTo(px, py), st = true); });
+        cx.stroke(); cx.setLineDash([]);
+      };
+      line(h.tgt, "#9AACC0", 1, [4, 3]);
+      line(h.act, "#FFB020", 1.6, []);
+      // steady-state gap: a red dimension mark at the right edge once the joint has settled out of band
+      const a = h.act[BUF - 1], t = h.tgt[BUF - 1];
+      if (a != null && t != null && m.idle && Math.abs(a - t) > Math.max(0.02 * Math.abs(step || 0), 0.5)){
+        const px = W - Rr - 10; cx.strokeStyle = "#FF8A7D"; cx.lineWidth = 1; cx.beginPath();
+        cx.moveTo(px, y(a)); cx.lineTo(px, y(t)); cx.moveTo(px - 4, y(a)); cx.lineTo(px + 4, y(a)); cx.moveTo(px - 4, y(t)); cx.lineTo(px + 4, y(t)); cx.stroke();
+        cx.fillStyle = "#FF8A7D"; cx.font = "10px 'Geist Mono', monospace"; cx.textAlign = "right";
+        cx.fillText(`${Math.abs(a - t).toFixed(1)}°`, px - 6, (y(a) + y(t)) / 2 + 3);
+      }
+      cx.fillStyle = "#9AACC0"; cx.font = "10px 'Geist Mono', monospace"; cx.textAlign = "right";
+      cx.fillText(`${hi.toFixed(0)}°`, L - 6, T + 8); cx.fillText(`${lo.toFixed(0)}°`, L - 6, H - B);
+      cx.textAlign = "left"; cx.fillText(`−${(BUF * PHYS_DT * SAMPLE_EVERY).toFixed(1)} S`, L, H - 6);
+      cx.textAlign = "right"; cx.fillText("NOW", W - Rr, H - 6);
+    }
+    function pushSample(){ joints.forEach((j, i) => { const s = j.userData, h = hist[i];
+      h.act.push(R2D(j.rotation[s.axis])); h.act.shift(); h.tgt.push(R2D(s.target)); h.tgt.shift(); }); }
+    function tile(id, val, unit, bad){
+      const el = $(id); el.classList.toggle("bad", !!bad);
+      el.querySelector(".v").innerHTML = val == null ? "—" : `${esc(val)}<small>${esc(unit)}</small>`;
+    }
     function updateMetrics(){
-      const i=plotJoint.index, j=joints[i], s=j.userData, m=MET[i], h=hist[i], r=m.res;
-      let n=0,sum=0,mx=0;
-      for(let k=0;k<BUF;k++){ const a=h.act[k],t=h.tgt[k]; if(a==null||t==null) continue;
-        const e=a-t; sum+=e*e; mx=Math.max(mx,Math.abs(e)); n++; }
-      const rms=n?Math.sqrt(sum/n):0;
-      const ess=Math.abs(THREE.MathUtils.radToDeg(s.target-j.rotation[s.axis]));
-      const f=(v,u,d=2)=>v==null?"—":v.toFixed(d)+u;
-      const state=!m.idle?"<span style='color:#FF8A3D'>moving…</span>"
-                 :(r?"<span style='color:#4ED6A0'>settled</span>":"<span style='color:#93A2B4'>idle</span>");
-      const row=(k,v)=>`<div style='display:flex;justify-content:space-between;'><span style='color:#93A2B4'>${k}</span><span>${v}</span></div>`;
-      metBox.innerHTML=
-        `<div style='display:flex;justify-content:space-between;margin-bottom:6px;'>`+
-          `<span style='color:#4FB8FF'>${s.name} · step response</span>${state}</div>`+
-        `<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:3px 22px;'>`+
-          row("step size", r?f(r.step,"°",1):"—")+
-          row("overshoot", r?f(r.overshoot,"%",1):"—")+
-          row("rise time 10–90%", r?f(r.rise,"s"):"—")+
-          row("settling ±2%", r?(r.settle==null?"never in band":f(r.settle,"s")):"—")+
-          row("steady-state err", m.idle?f(ess,"°"):"—")+
-          row("RMS tracking err", f(rms,"°"))+
-          row("max tracking err", f(mx,"°"))+
-          row("motor torque τ", f(DYN_STATE.tau[i]*1000,"mN·m",1))+
-          row("gravity load G", f(DYN_STATE.G[i]*1000,"mN·m",1))+
-          row("effective inertia", DYN_STATE.M?f(DYN_STATE.M[i][i]*1e4,"×10⁻⁴ kg·m²",2):"—")+
-          row("window", (BUF*PHYS_DT*SAMPLE_EVERY).toFixed(1)+"s")+
-        `</div>`;
+      const i = plotJoint.index, j = joints[i], s = j.userData, m = MET[i], h = hist[i], r = m.res;
+      let n = 0, sum = 0, mx = 0;
+      for (let k = 0; k < BUF; k++){ const a = h.act[k], t = h.tgt[k]; if (a == null || t == null) continue; const e = a - t; sum += e * e; mx = Math.max(mx, Math.abs(e)); n++; }
+      const rms = n ? Math.sqrt(sum / n) : 0;
+      const ess = Math.abs(R2D(s.target - j.rotation[s.axis]));
+      const band = r ? r.band : 0.5;
+      tile("tOver", r ? r.overshoot.toFixed(1) : null, "%", r && r.overshoot > 20);
+      tile("tRise", r && r.rise != null ? r.rise.toFixed(2) : null, "s");
+      tile("tSettle", r ? (r.settle == null ? "never" : r.settle.toFixed(2)) : null, r && r.settle != null ? "s" : "", r && r.settle == null);
+      tile("tErr", m.idle ? ess.toFixed(2) : null, "°", m.idle && ess > band);
+      tile("tTau", (DYN_STATE.tau[i] * 1000).toFixed(1), "mN·m");
+      tile("tG", (DYN_STATE.G[i] * 1000).toFixed(1), "mN·m");
+      const tip = endEffector.getWorldPosition(new THREE.Vector3()), w = manipulability();
+      const contact = COLL.ground || COLL.self || COLL.obst
+        ? `<span class="bad">● ${[COLL.ground && "GROUND", COLL.self && "SELF", COLL.obst && "OBSTACLE"].filter(Boolean).join(" + ")}</span>`
+        : `<span class="ok">●</span> CLEAR`;
+      const state = [
+        ["Controller", CTL_NAME[DYN.mode]],
+        ["Gains", `KP ${PID.kp.toFixed(0)} · KI ${PID.ki.toFixed(0)} · KD ${PID.kd.toFixed(1)}`],
+        ["Gravity", `${GRAV.scale.toFixed(2)} G`],
+        ["Contact", contact],
+        ["RMS tracking", `${rms.toFixed(2)}° · max ${mx.toFixed(2)}°`],
+        ["Effective inertia", DYN_STATE.M ? `${(DYN_STATE.M[i][i] * 1e4).toFixed(2)}×10⁻⁴ kg·m²` : "—"],
+        ["Tip (mm)", `${(tip.x * 1000).toFixed(0)}, ${(tip.y * 1000).toFixed(0)}, ${(tip.z * 1000).toFixed(0)}`],
+        ["Manipulability", w < 2e-4 ? `<span class="bad">${w.toExponential(2)} · near singular</span>` : w.toExponential(2)],
+        ["Planner", esc(PLAN.status)],
+      ];
+      $("state").innerHTML = state.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join("");
+      $("stateJoint").textContent = `J${i + 1} · ${NICE[i]}`;
     }
-    setInterval(updateMetrics, 100);
 
-    // ---- PANEL ----
-    const panelWrap=document.createElement("div");
-    panelWrap.style.cssText="position:fixed;top:12px;left:12px;max-height:calc(100vh - 110px);display:flex;flex-direction:column;"+
-      "background:rgba(22,27,36,0.9);border:1px solid rgba(231,236,243,0.16);border-radius:10px;"+
-      "font-family:monospace;color:#E7ECF3;font-size:13px;z-index:10;";
-    document.body.appendChild(panelWrap);
-
-    const panelHead=document.createElement("button");
-    panelHead.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:16px;width:100%;"+
-      "padding:8px 14px;background:transparent;border:none;color:#93A2B4;font-family:monospace;"+
-      "font-size:12px;cursor:pointer;text-align:left;";
-    panelHead.innerHTML="<span>CONTROLS</span><span id='panel-chev'>▾</span>";
-    panelWrap.appendChild(panelHead);
-
-    const panel=document.createElement("div");
-    panel.style.cssText="padding:4px 14px 12px;overflow:auto;border-top:1px solid rgba(231,236,243,0.12);";
-    panelWrap.appendChild(panel);
-
-    panelHead.onclick=()=>{
-      const hidden=panel.style.display==="none";
-      panel.style.display=hidden?"":"none";
-      document.getElementById("panel-chev").textContent=hidden?"▾":"▸";
-    };
-
-    const ikRow=document.createElement("label");
-    ikRow.style.cssText="display:flex;gap:8px;align-items:center;margin-bottom:8px;color:#FF4D6D;cursor:pointer;";
-    const ikBox=document.createElement("input"); ikBox.type="checkbox";
-    ikBox.addEventListener("change",()=>{ IK.enabled=ikBox.checked; if(IK.enabled) CART.active=false; });
-    ikRow.appendChild(ikBox); ikRow.appendChild(document.createTextNode("Solve to target (IK)"));
-    panel.appendChild(ikRow);
-
-    const pickRow=document.createElement("div"); pickRow.style.cssText="margin:2px 0 8px;color:#4ED6A0;";
-    pickRow.appendChild(document.createTextNode("plot joint: "));
-    const picker=document.createElement("select");
-    joints.forEach((j,i)=>{ const o=document.createElement("option");
-      o.value=i;o.textContent=j.userData.name; if(i===plotJoint.index)o.selected=true; picker.appendChild(o); });
-    picker.addEventListener("change",()=>plotJoint.index=+picker.value);
-    pickRow.appendChild(picker); panel.appendChild(pickRow);
-
-    function section(title){ const d=document.createElement("div");
-      d.style.cssText="margin:4px 0 10px;padding:8px 0;border-top:1px solid rgba(231,236,243,0.12);";
-      const h=document.createElement("div"); h.textContent=title; h.style.cssText="color:#93A2B4;font-size:11px;margin-bottom:6px;";
-      d.appendChild(h); panel.appendChild(d); return d; }
-    function ctrlSlider(host,name,obj,key,min,max,step,color){
-      const row=document.createElement("div"); row.style.margin="5px 0";
-      const label=document.createElement("div"); label.style.color=color||"#4FB8FF";
-      label.textContent=`${name}: ${obj[key]}`;
-      const sl=document.createElement("input"); sl.type="range"; sl.min=min; sl.max=max; sl.step=step;
-      sl.value=obj[key]; sl.style.width="180px";
-      sl.addEventListener("input",()=>{ obj[key]=+sl.value; label.textContent=`${name}: ${obj[key]}`;
-        if(key==="ki") joints.forEach(j=>j.userData.integ=0); });
-      row.appendChild(label); row.appendChild(sl); host.appendChild(row);
+    // ---- refresh every control and summary from the engine state ----
+    function refresh(){
+      segMode(); segSolver(); segCtl(); segPlot(); ranges.forEach(f => f());
+      const b = busy();
+      joints.forEach((j, i) => {
+        const sl = $("js" + i); sl.disabled = b;
+        if (document.activeElement !== sl) sl.value = R2D(b ? j.rotation[j.userData.axis] : j.userData.target);
+        $("jo" + i).textContent = fmtDeg(R2D(j.rotation[j.userData.axis]));
+        sl.closest(".jrow").classList.toggle("sel", i === plotJoint.index);
+      });
+      $("jointNote").textContent = b ? (IK.enabled ? "The joints follow the ball while IK is on." : "A move is running; the sliders follow the arm.") : "Each slider sets that joint's command. The number is where it actually is.";
+      $("jointNote").classList.toggle("warn", b);
+      $("cartBtn").textContent = CART.active ? "Stop" : "Move tip in a straight line";
+      $("playAB").textContent = TRAJ.active && !WAY.queue.length && poseA ? "Stop" : "Play A → B";
+      $("pathNote").textContent = `A ${poseA ? "captured" : "not set"} · B ${poseB ? "captured" : "not set"}` + (TRAJ.active ? ` · moving, ${TRAJ.T.toFixed(2)} s per leg` : "");
+      $("planNote").textContent = `${OBSTACLES.length} box${OBSTACLES.length === 1 ? "" : "es"} · ${PLAN.status}`;
+      $("zetaNote").textContent = DYN.mode === "ct" ? "Computed torque: Kp and Kd set how fast tracking errors die out." : `Damping ratio ζ = Kd / 2√Kp ≈ ${zeta().toFixed(2)}. 1 is critical damping.`;
+      $("sumMove").textContent = IK.enabled ? "IK ON" : CART.active ? "LINE" : "MANUAL";
+      $("sumCtrl").textContent = `${CTL_PILL[DYN.mode]} · KP ${PID.kp.toFixed(0)}`;
+      $("sumPaths").textContent = `A ${poseA ? "✓" : "—"} · B ${poseB ? "✓" : "—"}`;
+      $("sumPlan").textContent = `${OBSTACLES.length} BOX${OBSTACLES.length === 1 ? "" : "ES"}`;
+      $("sumAdv").textContent = `${IK.method.toUpperCase()} · λ ${IKJ.lambda.toFixed(2)}`;
+      $("pillG").textContent = `G ${GRAV.scale.toFixed(2)}`;
+      $("pillCtl").textContent = CTL_PILL[DYN.mode];
     }
-    function mkBtn(txt,color){ const b=document.createElement("button");
-      b.textContent=txt; b.style.cssText=`font-family:monospace;font-size:11px;color:${color};`+
-      "background:transparent;border:1px solid rgba(231,236,243,0.18);border-radius:6px;padding:5px 9px;cursor:pointer;";
-      return b; }
-
-    // --- IK solver ---
-    const ikSec=section("IK SOLVER");
-    const solverRow=document.createElement("div"); solverRow.style.cssText="margin:2px 0 6px;color:#4FB8FF;";
-    solverRow.appendChild(document.createTextNode("method: "));
-    const solverSel=document.createElement("select");
-    [["dls","Jacobian (DLS)"],["ccd","CCD"]].forEach(([v,t])=>{
-      const o=document.createElement("option"); o.value=v; o.textContent=t; solverSel.appendChild(o); });
-    solverSel.value=IK.method;
-    solverSel.addEventListener("change",()=>IK.method=solverSel.value);
-    solverRow.appendChild(solverSel); ikSec.appendChild(solverRow);
-    ctrlSlider(ikSec,"Damping λ",IKJ,"lambda",0.001,0.2,0.001);
-
-    const ctrlSec=section("CONTROLLER + DYNAMICS");
-    const modeRow=document.createElement("div"); modeRow.style.cssText="margin:2px 0 6px;color:#4FB8FF;";
-    modeRow.appendChild(document.createTextNode("control: "));
-    const modeSel=document.createElement("select");
-    [["ct","Computed torque"],["pidg","PID + gravity comp"],["pid","PID only"]].forEach(([v,t])=>{
-      const o=document.createElement("option"); o.value=v; o.textContent=t; modeSel.appendChild(o); });
-    modeSel.value=DYN.mode;
-    modeSel.addEventListener("change",()=>{ DYN.mode=modeSel.value; joints.forEach(j=>j.userData.integ=0); });
-    modeRow.appendChild(modeSel); ctrlSec.appendChild(modeRow);
-    ctrlSlider(ctrlSec,"Kp",PID,"kp",0,400,1);
-    ctrlSlider(ctrlSec,"Ki",PID,"ki",0,200,1);
-    ctrlSlider(ctrlSec,"Kd",PID,"kd",0,60,0.5);
-    ctrlSlider(ctrlSec,"Gravity",GRAV,"scale",0,1,0.05,"#FF8A3D");
-
-    // --- collision controls ---
-    const collSec=section("COLLISION");
-    const collRow=document.createElement("label");
-    collRow.style.cssText="display:flex;gap:8px;align-items:center;color:#FF4D6D;cursor:pointer;";
-    const collBox=document.createElement("input"); collBox.type="checkbox"; collBox.checked=true;
-    collBox.addEventListener("change",()=>COLL.block=collBox.checked);
-    collRow.appendChild(collBox); collRow.appendChild(document.createTextNode("block collisions"));
-    collSec.appendChild(collRow);
-    const collStatus=document.createElement("div");
-    collStatus.style.cssText="color:#93A2B4;font-size:11px;margin-top:6px;"; collSec.appendChild(collStatus);
-    setInterval(()=>{ collStatus.textContent =
-      (COLL.ground||COLL.self||COLL.obst)
-        ? "contact: "+[COLL.ground?"ground":null,COLL.self?"self":null,COLL.obst?"obstacle":null].filter(Boolean).join(" + ")
-        : "no contact"; }, 100);
-
-    // --- joint-space trajectory ---
-    const trajSec=section("JOINT TRAJECTORY  (A → B)");
-    const btnRow=document.createElement("div"); btnRow.style.cssText="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;";
-    const capA=mkBtn("Capture A","#4FB8FF"), capB=mkBtn("Capture B","#4FB8FF"), play=mkBtn("Play A→B","#4ED6A0");
-    btnRow.appendChild(capA); btnRow.appendChild(capB); btnRow.appendChild(play); trajSec.appendChild(btnRow);
-
-    const loopRow=document.createElement("label");
-    loopRow.style.cssText="display:flex;gap:8px;align-items:center;margin:4px 0 8px;color:#93A2B4;cursor:pointer;font-size:12px;";
-    const loopBox=document.createElement("input"); loopBox.type="checkbox";
-    loopBox.addEventListener("change",()=>TRAJ.loop=loopBox.checked);
-    loopRow.appendChild(loopBox); loopRow.appendChild(document.createTextNode("loop A↔B")); trajSec.appendChild(loopRow);
-
-    ctrlSlider(trajSec,"Max speed °/s",TRAJ,"vmax",10,180,5,"#4ED6A0");
-    ctrlSlider(trajSec,"Smoothness",TRAJ,"a",0.05,0.5,0.05,"#4ED6A0");
-    const trajStatus=document.createElement("div");
-    trajStatus.style.cssText="color:#93A2B4;font-size:11px;margin-top:4px;"; trajStatus.textContent="A: — , B: —";
-    trajSec.appendChild(trajStatus);
-
-    function updTrajStatus(){ trajStatus.textContent=`A: ${poseA?"set":"—"} , B: ${poseB?"set":"—"}` +
-      (TRAJ.active?`  ·  moving (T=${TRAJ.T.toFixed(2)}s)`:""); }
-    capA.onclick=()=>{ poseA=curActualDeg(); updTrajStatus(); };
-    capB.onclick=()=>{ poseB=curActualDeg(); updTrajStatus(); };
-    play.onclick=()=>{
-      if(TRAJ.active){ TRAJ.active=false; play.textContent="Play A→B"; clearFeedForward(); updTrajStatus(); return; }
-      if(!poseA||!poseB){ trajStatus.textContent="capture A and B first"; return; }
-      WAY.queue.length=0;
-      IK.enabled=false; ikBox.checked=false;
-      CART.active=false; cartBtn.textContent="Move in straight line";
-      TRAJ.goingTo="B"; startLeg(poseB); play.textContent="Stop"; updTrajStatus();
-    };
-
-    // --- motion planning ---
-    const planSec=section("MOTION PLANNING  (RRT)");
-    const planRow=document.createElement("div"); planRow.style.cssText="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;";
-    const addBox=mkBtn("Add box","#9C6CFF"), clrBox=mkBtn("Clear boxes","#93A2B4"), planBtn=mkBtn("Plan path → ball","#FFD166");
-    planRow.appendChild(addBox); planRow.appendChild(clrBox); planRow.appendChild(planBtn); planSec.appendChild(planRow);
-    const treeRow=document.createElement("label");
-    treeRow.style.cssText="display:flex;gap:8px;align-items:center;margin:4px 0 8px;color:#93A2B4;cursor:pointer;font-size:12px;";
-    const treeBox=document.createElement("input"); treeBox.type="checkbox"; treeBox.checked=true;
-    treeBox.addEventListener("change",()=>{ PLAN.showTree=treeBox.checked; treeLines.visible=treeBox.checked; });
-    treeRow.appendChild(treeBox); treeRow.appendChild(document.createTextNode("show search tree")); planSec.appendChild(treeRow);
-    ctrlSlider(planSec,"RRT step (rad)",PLAN,"stepSize",0.05,0.6,0.05,"#9C6CFF");
-    ctrlSlider(planSec,"Goal bias",PLAN,"goalBias",0,0.5,0.05,"#9C6CFF");
-    const planStatus=document.createElement("div");
-    planStatus.style.cssText="color:#93A2B4;font-size:11px;margin-top:4px;line-height:1.4;";
-    planSec.appendChild(planStatus);
-    setInterval(()=>{ planStatus.textContent=`${OBSTACLES.length} box(es) · ${PLAN.status}`; },150);
-
-    addBox.onclick=()=>{
-      const a=Math.random()*Math.PI*2, r=0.12+Math.random()*0.10;
-      const m=addObstacle(new THREE.Vector3(Math.cos(a)*r, 0.06+Math.random()*0.18, Math.sin(a)*r),
-                          new THREE.Vector3(0.07,0.07,0.07));
-      drag.getObjects().push(m);                      // obstacles are draggable too
-      PLAN.status="box added — drag it to place it";
-    };
-    clrBox.onclick=()=>{
-      const objs=drag.getObjects();
-      OBSTACLES.forEach(o=>{ const i=objs.indexOf(o); if(i>=0) objs.splice(i,1); });
-      clearObstacles(); clearPlanVisuals(); PLAN.status="idle";
-    };
-    planBtn.onclick=()=>planAndExecute();
-
-    // --- Cartesian straight-line move ---
-    const cartSec=section("STRAIGHT-LINE MOVE  (tip → red ball)");
-    const cartRow=document.createElement("div"); cartRow.style.cssText="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;";
-    const cartBtn=mkBtn("Move in straight line","#4ED6A0"), trailBtn=mkBtn("Clear trail","#93A2B4");
-    cartRow.appendChild(cartBtn); cartRow.appendChild(trailBtn); cartSec.appendChild(cartRow);
-    const trailRow=document.createElement("label");
-    trailRow.style.cssText="display:flex;gap:8px;align-items:center;margin:4px 0 8px;color:#93A2B4;cursor:pointer;font-size:12px;";
-    const trailBox=document.createElement("input"); trailBox.type="checkbox"; trailBox.checked=true;
-    trailBox.addEventListener("change",()=>TRAIL.on=trailBox.checked);
-    trailRow.appendChild(trailBox); trailRow.appendChild(document.createTextNode("show tip trail")); cartSec.appendChild(trailRow);
-    ctrlSlider(cartSec,"Tip speed m/s",CART,"speed",0.02,0.3,0.01,"#4ED6A0");
-
-    cartBtn.onclick=()=>{
-      if(CART.active){ CART.active=false; cartBtn.textContent="Move in straight line"; return; }
-      IK.enabled=false; ikBox.checked=false;
-      TRAJ.active=false; play.textContent="Play A→B"; clearFeedForward(); updTrajStatus();
-      startCartesian(); cartBtn.textContent="Stop";
-    };
-    trailBtn.onclick=()=>clearTrail();
-
-    // --- per-joint command sliders ---
-    const jointUI=[];
-    joints.forEach((joint)=>{
-      const spec=joint.userData;
-      const row=document.createElement("div"); row.style.margin="6px 0";
-      const label=document.createElement("div"); label.textContent=`${spec.name}: 0°`; label.style.color="#FF8A3D";
-      const sl=document.createElement("input"); sl.type="range"; sl.min=spec.min; sl.max=spec.max;
-      sl.value=0; sl.style.width="180px";
-      sl.addEventListener("input",()=>{ if(IK.enabled||TRAJ.active||CART.active||WAY.queue.length)return;
-        const deg=+sl.value; spec.target=THREE.MathUtils.degToRad(deg); label.textContent=`${spec.name}: ${deg}° (cmd)`; });
-      row.appendChild(label); row.appendChild(sl); panel.appendChild(row);
-      jointUI.push({sl,label,joint,spec});
-    });
-    function syncSliders(){ jointUI.forEach(({sl,label,joint,spec})=>{
-      const deg=Math.round(THREE.MathUtils.radToDeg(joint.rotation[spec.axis]));
-      sl.value=deg; label.textContent=`${spec.name}: ${deg}°`; }); }
-
-    // ---- READOUT ----
-    const readout=document.createElement("div");
-    readout.style.cssText="position:fixed;bottom:12px;left:12px;padding:10px 14px;"+
-      "background:rgba(22,27,36,0.9);border:1px solid rgba(231,236,243,0.16);border-radius:10px;"+
-      "font-family:monospace;color:#4ED6A0;font-size:13px;z-index:10;";
-    document.body.appendChild(readout);
-    const tipPos=new THREE.Vector3(),tgtPos=new THREE.Vector3();
-    function updateReadout(){
-      const w=manipulability();
-      endEffector.getWorldPosition(tipPos); target.getWorldPosition(tgtPos);
-      const dist=tipPos.distanceTo(tgtPos);
-      const reach=dist<0.01?"reached":(IK.enabled?"out of reach":"—");
-      const sing=w<2e-4?"  <span style='color:#FF4D6D'>near singular</span>":"";
-      readout.innerHTML=`tip x:${tipPos.x.toFixed(3)} y:${tipPos.y.toFixed(3)} z:${tipPos.z.toFixed(3)}   dist:${dist.toFixed(3)}  ${reach}`+
-        `<br><span style='color:#93A2B4'>manipulability w = √det(JJᵀ) = ${w.toExponential(2)}</span>${sing}`;
-    }
+    setInterval(() => { refresh(); updateMetrics(); updateNarration(); }, 120);
 
     // ---- LOOP ----
+    function resize(){
+      const w = view.clientWidth, h = view.clientHeight;
+      renderer.setSize(w, h, false); camera.aspect = w / Math.max(h, 1);
+      camera.fov = camera.aspect < 0.9 ? 44 : 30; camera.updateProjectionMatrix();
+    }
+    const roView = new ResizeObserver(resize); roView.observe(view); resize();
+    const _tp = new THREE.Vector3();
+    let lastStates = "";
     function animate(){
       requestAnimationFrame(animate);
       controls.update();
-      const now=performance.now();
-      const frameDt=Math.min((now-_last)/1000,0.05);
-      _acc+=frameDt; _last=now;
+      const now = performance.now();
+      const frameDt = Math.min((now - _last) / 1000, 0.05);
+      _acc += frameDt; _last = now;
 
-      if(TRAJ.active){
-        TRAJ.t+=frameDt;
-        const tau=Math.min(TRAJ.t/TRAJ.T,1);
-        const s=sOfTau(tau,TRAJ.a);
-        const [sd,sdd]= tau<1 ? dsOfTau(tau,TRAJ.a) : [0,0];
-        for(let i=0;i<joints.length;i++){
-          const d=TRAJ.to[i]-TRAJ.from[i];
-          const u=joints[i].userData;
-          u.target=THREE.MathUtils.degToRad(TRAJ.from[i]+d*s);
-          u.tdot =THREE.MathUtils.degToRad(d*sd/TRAJ.T);              // desired speed (rad/s)
-          u.tddot=THREE.MathUtils.degToRad(d*sdd/(TRAJ.T*TRAJ.T));    // desired acceleration (rad/s²)
+      if (TRAJ.active){
+        TRAJ.t += frameDt;
+        const tau = Math.min(TRAJ.t / TRAJ.T, 1);
+        const s = sOfTau(tau, TRAJ.a);
+        const [sd, sdd] = tau < 1 ? dsOfTau(tau, TRAJ.a) : [0, 0];
+        for (let i = 0; i < joints.length; i++){
+          const d = TRAJ.to[i] - TRAJ.from[i];
+          const u = joints[i].userData;
+          u.target = THREE.MathUtils.degToRad(TRAJ.from[i] + d * s);
+          u.tdot = THREE.MathUtils.degToRad(d * sd / TRAJ.T);              // desired speed (rad/s)
+          u.tddot = THREE.MathUtils.degToRad(d * sdd / (TRAJ.T * TRAJ.T));  // desired acceleration (rad/s²)
         }
-        if(tau>=1){
-          if(WAY.queue.length){ startLeg(WAY.queue.shift()); }                  // next planned waypoint
-          else if(TRAJ.loop){ TRAJ.goingTo=TRAJ.goingTo==="B"?"A":"B"; startLeg(TRAJ.goingTo==="B"?poseB:poseA); }
-          else { TRAJ.active=false; play.textContent="Play A→B"; clearFeedForward(); }
-          updTrajStatus();
+        if (tau >= 1){
+          if (WAY.queue.length){ startLeg(WAY.queue.shift()); }                  // next planned waypoint
+          else if (TRAJ.loop){ TRAJ.goingTo = TRAJ.goingTo === "B" ? "A" : "B"; startLeg(TRAJ.goingTo === "B" ? poseB : poseA); }
+          else { TRAJ.active = false; clearFeedForward(); }
         }
       }
 
       // straight-line move: slide a goal point along the line, solve IK to it every frame
-      if(CART.active){
-        CART.t+=frameDt;
-        const tau=Math.min(CART.t/CART.T,1);
-        const goal=CART.from.clone().lerp(CART.to, sOfTau(tau,TRAJ.a));
+      if (CAM.fly){
+        const k = 1 - Math.exp(-frameDt * 4);
+        camera.position.lerp(CAM.pos, k); controls.target.lerp(CAM.tgt, k);
+        if (camera.position.distanceTo(CAM.pos) < 0.002) CAM.fly = false;
+      }
+      if (CART.active){
+        CART.t += frameDt;
+        const tau = Math.min(CART.t / CART.T, 1);
+        const goal = CART.from.clone().lerp(CART.to, sOfTau(tau, TRAJ.a));
         solveIKTo(goal);
-        if(tau>=1){ CART.active=false; cartBtn.textContent="Move in straight line"; }
+        if (tau >= 1){ CART.active = false; }
       }
 
-      if(IK.enabled && !TRAJ.active && !CART.active) solveIK();
-      const safe = joints.map(j=>j.rotation[j.userData.axis]);
-      while(_acc>=PHYS_DT){ stepPhysics(PHYS_DT); tickMetrics(PHYS_DT);
-        if(++_stepCount%SAMPLE_EVERY===0) pushSample(); _acc-=PHYS_DT; }
+      if (IK.enabled && !TRAJ.active && !CART.active) solveIK();
+      const safe = joints.map(j => j.rotation[j.userData.axis]);
+      while (_acc >= PHYS_DT){ stepPhysics(PHYS_DT); tickMetrics(PHYS_DT);
+        if (++_stepCount % SAMPLE_EVERY === 0) pushSample(); _acc -= PHYS_DT; }
       const col = checkCollisions();
-      COLL.ground=col.ground; COLL.self=col.self; COLL.obst=col.obst;
-      if(col.any && COLL.block){
-        joints.forEach((j,i)=>{ j.rotation[j.userData.axis]=safe[i]; j.userData.vel=0; });
+      COLL.ground = col.ground; COLL.self = col.self; COLL.obst = col.obst;
+      if (col.any && COLL.block){
+        joints.forEach((j, i) => { j.rotation[j.userData.axis] = safe[i]; j.userData.vel = 0; });
         scene.updateMatrixWorld(true);
       }
-      joints.forEach((j,i)=>{ const m=j.userData.linkMesh; if(m)
-        m.material.color.setHex(col.hit[i]?0xFF4D6D:0xFF8A3D); });
-      if(IK.enabled || TRAJ.active || CART.active) syncSliders();
+      // status rings: red where a link touches something, amber on the joint in the chart
+      const states = joints.map((_, i) => col.hit[i] ? "fault" : i === plotJoint.index ? "active" : "idle");
+      const key = states.join();
+      if (key !== lastStates){ states.forEach((s, i) => arm.setJointState(i, s)); lastStates = key; }
+
+      // commanded-pose ghost
+      ghost.group.visible = VIEW.ghost;
+      if (VIEW.ghost) ghost.setAngles(joints.map(j => j.userData.target));
+
+      // target marker: halo faces the camera, dashed drop line to its spot on the floor
+      halo.quaternion.copy(camera.quaternion);
+      target.getWorldPosition(_tp);
+      dropGeo.setFromPoints([_tp.clone(), new THREE.Vector3(_tp.x, 0.0005, _tp.z)]); dropLine.computeLineDistances();
+      floorMark.position.set(_tp.x, 0.0006, _tp.z);
 
       // tip trail
-      trailLine.visible=TRAIL.on;
-      if(TRAIL.on){
+      trailLine.visible = TRAIL.on;
+      if (TRAIL.on){
         endEffector.getWorldPosition(_trailP);
-        if(trailCount===0 || _trailP.distanceTo(_lastTrail)>0.0005){ pushTrail(_trailP); _lastTrail.copy(_trailP); }
+        if (trailCount === 0 || _trailP.distanceTo(_lastTrail) > 0.0005){ pushTrail(_trailP); _lastTrail.copy(_trailP); }
       }
 
-      drawPlot(); updateReadout();
-      renderer.render(scene,camera);
+      drawPlot(); drawAnnotations();
+      renderer.render(scene, camera);
     }
+    resetScene();
+    renderTour(); enterStep(0, 0); setMode("tour");
     animate();
-    addEventListener("resize",()=>{ camera.aspect=innerWidth/innerHeight;
-      camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight); });
+    window.__armbench = { simT: () => simT, THREE, scene, camera, controls, joints, endEffector, target, arm, DEMOS, TOUR, enterStep, setMode, IK, PID, DYN, GRAV, PLAN, OBSTACLES, MET, DYN_STATE: () => DYN_STATE, steadyErr, planAndExecute, refresh };
   </script>
 </body>
 </html>
